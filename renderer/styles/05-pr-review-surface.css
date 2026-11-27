@@ -4647,6 +4647,19 @@ button.pr-check-toggle {
   gap: 12px;
   overflow-y: auto;
 }
+.deps-optional summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 4px 0;
+}
+.deps-optional summary:hover { color: var(--text); }
+.deps-optional-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
 .deps-row {
   background: var(--bg);
   border: 1px solid var(--border);

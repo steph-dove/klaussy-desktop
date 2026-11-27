@@ -520,6 +520,7 @@ function dispatchSend(win, msg, tab) {
 const STATIC_ROOTS = [
   'renderer/',
   'web/bridge.js',
+  'web/loading.js',
   'node_modules/@xterm/',
   'node_modules/dompurify/',
   'node_modules/highlight.js/',

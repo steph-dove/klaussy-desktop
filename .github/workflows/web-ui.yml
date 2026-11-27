@@ -14,6 +14,7 @@ on:
     paths:
       - 'renderer/**'
       - 'web/bridge.js'
+      - 'web/loading.js'
       - 'web/pages.js'
       - 'web/window-policy.js'
       - 'web/install.sh'

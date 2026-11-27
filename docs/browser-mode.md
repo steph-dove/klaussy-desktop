@@ -156,6 +156,11 @@ main only, to an S3 bucket behind CloudFront (klaussy-cloud
   `<script src>` and stylesheet tag in a page gets an integrity hash (what
   Monaco's loader pulls in at run time has none), and CloudFront adds
   `frame-ancestors 'none'`, HSTS and the rest. No third-party script;
+- while a page loads, `web/loading.js` (the first script, ahead of the bridge)
+  shows the mouse, falling snow, a progress bar counting the page's scripts and
+  a tip every few seconds. It waits 250 ms, so the helper's own fast pages never
+  flash it, and it gives way to the connect card. No snow or bobbing under
+  reduced motion;
 - a browser pairs once per origin: its key in IndexedDB belongs to
   desktop.maussian.ai, separate from one paired with the helper's own page.
   A browser paired with the earlier app.maussian.ai/desktop/ pairs again:

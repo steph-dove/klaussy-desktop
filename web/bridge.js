@@ -117,6 +117,8 @@
         card.appendChild(small);
       }
       document.body.appendChild(card);
+      // web/loading.js steps aside for the card.
+      try { window.dispatchEvent(new Event('maussian:card')); } catch (_e) { /* old browser */ }
     };
     // While loading, every card waits for the parse, so a later card can't be painted over by an earlier one.
     if (document.readyState !== 'loading') paint(); else document.addEventListener('DOMContentLoaded', paint);

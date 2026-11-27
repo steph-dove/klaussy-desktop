@@ -67,7 +67,7 @@ function build(out, { release = readRelease() } = {}) {
   });
   for (const rel of VENDOR) copy(rel, out);
   fs.mkdirSync(path.join(out, 'web'));
-  fs.copyFileSync(path.join(ROOT, 'web/bridge.js'), path.join(out, 'web/bridge.js'));
+  for (const f of ['bridge.js', 'loading.js']) fs.copyFileSync(path.join(ROOT, 'web', f), path.join(out, 'web', f));
   fs.writeFileSync(path.join(out, 'web/preload.js'), pages.wrapPreload(fs.readFileSync(path.join(ROOT, 'preload.js'), 'utf8')));
   const pageDir = path.join(out, 'renderer');
   for (const page of PAGES) {

@@ -4,7 +4,8 @@
 // hosted UI for desktop.maussian.ai), so the two can't drift apart.
 
 // The bridge and the wrapped preload go ahead of the page's own scripts, which
-// expect window.klaus to exist when they run. Relative, because the pages sit
+// expect window.klaus to exist when they run; the loading screen (web/loading.js)
+// goes ahead of both. Relative, because the pages sit
 // at <base>renderer/<page> in both: / on the helper, /desktop/ when hosted.
 const BRIDGE_TAGS = '<script src="../web/bridge.js"></script><script src="../web/preload.js"></script>';
 
@@ -22,7 +23,12 @@ function injectBridge(html, { hosted = false } = {}) {
   const BRIDGE = '<script src="../web/bridge.js">';
   if (!BRIDGE_TAGS.includes(BRIDGE)) throw new Error('BRIDGE_TAGS has no bridge tag to mark');
   const tags = hosted ? BRIDGE_TAGS.replace(BRIDGE, '<script src="../web/bridge.js" data-hosted="1">') : BRIDGE_TAGS;
-  let out = html.replace('<title>', `${tags}\n  <title>`);
+  // The loading screen goes first and counts every script tag on the page,
+  // its own and the bridge's included, for its progress bar.
+  const LOADING = '<script src="../web/loading.js" data-scripts="0"></script>';
+  let out = html.replace('<title>', `${LOADING}${tags}\n  <title>`);
+  const scripts = (out.match(/<script\b[^>]*\ssrc=/g) || []).length;
+  out = out.replace(LOADING, LOADING.replace('data-scripts="0"', `data-scripts="${scripts}"`));
   if (hosted) {
     const stripped = out.replace(CSP_META, '');
     if (stripped === out) throw new Error('page has no CSP <meta> tag to take out');

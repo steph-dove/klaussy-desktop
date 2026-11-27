@@ -468,6 +468,8 @@ window.Dialogs = (function () {
     // One row per agent. The required Claude CLI is covered by the bundled
     // "Install requirements" button; optional agents get a copyable
     // `npm install -g …` command inline.
+    // Once one agent works, the agents that aren't installed are extras.
+    var optionalAgentHtml = [];
     var agentRows = agentList.map(function (a) {
       // Installed but a verified auth probe says not signed in → warn + show
       // the login command. authed===null means "unknown" (no probe) — stay quiet.
@@ -482,7 +484,7 @@ window.Dialogs = (function () {
       var fixes = [];
       if (!a.installed && a.installCommand) fixes.push(a.installCommand); // every agent shows its install command
       if (notSignedIn && a.loginCommand) fixes.push(a.loginCommand);
-      return depRow({
+      var row = depRow({
         name: a.name,
         ok: a.installed && a.authed !== false,
         missing: !a.installed,
@@ -490,7 +492,22 @@ window.Dialogs = (function () {
         problem: problem,
         fixes: fixes,
       });
+      if (!a.installed && !noAgent) { optionalAgentHtml.push(row); return ''; }
+      return row;
     }).join('');
+    // What Maussian needs comes first; the integrations and extra agents fold
+    // away, so a first run isn't a wall of rows. Open when asked for by hand.
+    // glab installed but signed out is in use and broken, so it stays in view.
+    var glabInUse = !!(deps.glab && deps.glab.installed && !deps.glab.authed);
+    if (glabInUse) { agentRows = glabRow + agentRows; glabRow = ''; }
+    var optionalRows = glabRow + bitbucketRow + azureRow + optionalAgentHtml.join('');
+    var optionalCount = [glabRow, bitbucketRow, azureRow].filter(Boolean).length + optionalAgentHtml.length;
+    var optionalSection = optionalCount
+      ? '<details class="deps-optional"' + (force ? ' open' : '') + '>'
+        + '<summary>Optional: other Git hosts and agents (' + optionalCount + ')</summary>'
+        + '<div class="deps-optional-rows">' + optionalRows + '</div>'
+      + '</details>'
+      : '';
 
     // A missing REQUIRED CLI → offer one-click install of the essentials
     // bundle. Optional agents are installed via their own copyable command.
@@ -552,7 +569,7 @@ window.Dialogs = (function () {
       + '</div>'
       + '<p class="deps-intro">Maussian uses these CLIs under the hood. Missing ones cause downstream errors that look cryptic — fix them here first.</p>'
       + allOkBanner
-      + '<div class="deps-rows">' + gitRow + ghRow + glabRow + bitbucketRow + azureRow + agentRows + '</div>'
+      + '<div class="deps-rows">' + gitRow + ghRow + agentRows + optionalSection + '</div>'
       + installSection
       + '<div class="deps-actions">'
         + '<button class="deps-recheck" type="button">Re-check</button>'
