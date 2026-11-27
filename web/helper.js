@@ -212,6 +212,17 @@ if (args.has('--stop')) {
     console.log('\nMaussian isn’t running in the browser on this computer.\n');
     process.exit(0);
   }
+  // The lock only says the pid is alive; a crash and a reused pid would make
+  // that someone else's process, so check it's still a helper before signalling.
+  let command = '';
+  try {
+    command = require('child_process').execFileSync('ps', ['-p', String(holder.pid), '-o', 'command='], { encoding: 'utf8' });
+  } catch { /* gone, or no ps */ }
+  if (!/web[\\/]helper\.js/.test(command)) {
+    instanceLock.discard(USER_DATA);
+    console.log('\nMaussian isn’t running (its lock was left by a process that has ended).\n');
+    process.exit(0);
+  }
   // Waited for here, synchronously: everything after this line starts a helper.
   try { process.kill(holder.pid, 'SIGTERM'); } catch { /* already gone */ }
   const deadline = Date.now() + 10000;

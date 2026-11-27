@@ -45,3 +45,14 @@ test('platform and output arguments', () => {
   assert.throws(() => parseArgs(['--bogus']), /unknown argument/);
   assert.deepStrictEqual(PLATFORMS, ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64']);
 });
+
+test('no package the archive keeps depends on one it drops as UI-only', () => {
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+  const dropped = (key) => UI_ONLY.some((pkg) => key === `node_modules/${pkg}` || key.startsWith(`node_modules/${pkg}/`));
+  for (const [key, entry] of Object.entries(lock.packages)) {
+    if (!key || entry.dev || dropped(key)) continue;
+    for (const dep of Object.keys({ ...entry.dependencies, ...entry.optionalDependencies, ...entry.peerDependencies })) {
+      assert.ok(!UI_ONLY.includes(dep), `${key} depends on ${dep}, which the archive leaves out`);
+    }
+  }
+});

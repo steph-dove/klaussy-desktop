@@ -45,7 +45,8 @@ autostart_on() {
 </dict></plist>
 EOF
     launchctl bootout "gui/$(id -u)" "$AGENT" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "$AGENT"
+    # No GUI session (over ssh, say): it still starts at the next login.
+    launchctl bootstrap "gui/$(id -u)" "$AGENT" 2>/dev/null || true
   else
     cat > "$AGENT" <<EOF
 [Unit]
@@ -53,6 +54,9 @@ Description=Maussian local helper
 
 [Service]
 ExecStart=$ROOT/bin/maussian run --background
+StandardOutput=append:$LOG
+StandardError=append:$LOG
+# Not restarted: it exits on purpose while the desktop app has the settings open.
 Restart=no
 
 [Install]
@@ -95,11 +99,12 @@ cmd=${1:-start}
 [ $# -gt 0 ] && shift
 case $cmd in
   start)
+    # No flags passed through: --no-open would put a pairing link in the log.
     mkdir -p "$LOG_DIR"
     touch "$LOG"
     from=$(($(wc -c <"$LOG") + 1))
     # In the background, so closing this terminal doesn't stop it; it opens the browser itself.
-    nohup "$NODE" "$HELPER" --installed --hosted "$@" >>"$LOG" 2>&1 &
+    nohup "$NODE" "$HELPER" --installed --hosted >>"$LOG" 2>&1 &
     pid=$!
     echo "Starting Maussian..."
     i=0
@@ -120,7 +125,7 @@ case $cmd in
   run) exec "$NODE" "$HELPER" --installed --hosted "$@" ;;
   stop) helper --stop ;;
   status) helper --status ;;
-  unpair) helper --unpair "${1:-}" ;;
+  unpair) if [ $# -gt 0 ]; then helper --unpair "$1"; else helper --unpair; fi ;;
   unpair-all) helper --unpair-all ;;
   autostart)
     case ${1:-} in
@@ -130,7 +135,15 @@ case $cmd in
     esac
     ;;
   uninstall)
-    helper --stop || true
+    # Only ever delete a folder that is this install.
+    if [ ! -f "$ROOT/VERSION" ] || [ ! -x "$ROOT/node/bin/node" ] || [ ! -f "$ROOT/app/web/helper.js" ] || [ ! -x "$ROOT/bin/maussian" ]; then
+      echo "$ROOT doesn't look like a Maussian install; not removing it." >&2
+      exit 1
+    fi
+    if ! helper --stop; then
+      echo "Couldn't stop Maussian, so nothing was removed. Try again, or stop it first." >&2
+      exit 1
+    fi
     autostart_off >/dev/null
     link="$HOME/.local/bin/maussian"
     if [ -L "$link" ]; then rm -f "$link"; fi
