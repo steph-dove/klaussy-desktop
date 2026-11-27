@@ -353,3 +353,19 @@ test('a signed-in tab gets in, and --unpair-all throws it out', async () => {
 test('the helper is still running after all of it', () => {
   assert.equal(helper.exitCode, null);
 });
+
+test('--background never prints or opens a pairing link', async () => {
+  const { code, out } = await run(['--background']);
+  assert.equal(code, 0);
+  assert.match(out, /already running/);
+  assert.ok(!/pair=/.test(out), out);
+});
+
+test('--stop stops the running helper, and says so when there is none', async () => {
+  const exited = new Promise((r) => helper.once('exit', r));
+  const { code, out } = await run(['--stop']);
+  assert.equal(code, 0, out);
+  assert.match(out, /Stopped Maussian/);
+  await exited;
+  assert.match((await run(['--stop'])).out, /isn’t running/);
+});

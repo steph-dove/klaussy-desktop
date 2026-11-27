@@ -22,6 +22,7 @@ npm run web -- --unpair <id> # forget one browser (an id or prefix from --status
 npm run web -- --unpair-all # forget every paired browser, open tabs included
 npm run web -- --hosted     # open the hosted UI (app.maussian.ai/desktop/) instead
 npm run build:web-ui        # build the hosted UI into dist-web/
+npm run build:helper -- --platform darwin-arm64   # the standalone helper, below
 npm run test:web            # integration test: a real helper, every way in refused
 ```
 
@@ -156,8 +157,32 @@ It's on its own origin, not the account app's (app.klaussy.com today), so a
 bug in the account pages can't reach a paired key. Safari blocks an https page
 from reaching 127.0.0.1; there, use the helper's own link.
 
+**The standalone helper.** Someone without the desktop app or a checkout gets
+the helper as an archive (`scripts/build-helper.js`, one per platform:
+`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`). It holds the main
+process and its production dependencies, without the renderer and its
+libraries (the UI is hosted), the official Node runtime checked against
+nodejs.org's checksums, and the `maussian` launcher (`web/launcher/maussian`):
+
+```sh
+maussian start          # in the background; opens the hosted UI paired
+maussian stop | status | unpair <id> | unpair-all
+maussian autostart on   # LaunchAgent on macOS, systemd user unit on Linux
+maussian uninstall      # projects and settings stay
+```
+
+It runs `web/helper.js --installed --hosted` under that Node, so it shares the
+installed desktop app's settings folder. node-pty has prebuilt binaries for
+macOS; for Linux the build compiles it in Docker. About 42 MB on macOS, 47 MB
+on Linux. Logs go to `~/Library/Logs/Maussian/helper.log` (macOS) or
+`~/.local/state/maussian/helper.log`. At login it runs with `--background`,
+which neither opens a tab nor prints a pairing code.
+
 Still to do:
 
+- The install script (`curl … | sh`) that downloads and checks an archive,
+  unpacks it to `~/.maussian` and offers autostart; and the connect card
+  showing it.
 - Drop `'unsafe-inline'` and `'unsafe-eval'` from the pages' script-src (inline
   handlers in the renderer, Monaco's loader).
 

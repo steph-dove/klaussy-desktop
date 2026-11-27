@@ -1,0 +1,143 @@
+#!/bin/sh
+# Copyright 2026 Dovatech LLC. SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+# Maussian's local helper, installed without the desktop app (scripts/build-helper.js
+# builds it, web/install.sh installs it). It runs web/helper.js under the Node bundled
+# beside it and shares the desktop app's settings folder.
+set -eu
+
+# This file is usually reached through a symlink in ~/.local/bin.
+self=$0
+while [ -L "$self" ]; do
+  target=$(readlink "$self")
+  case $target in
+    /*) self=$target ;;
+    *) self=$(dirname "$self")/$target ;;
+  esac
+done
+ROOT=$(cd "$(dirname "$self")/.." && pwd)
+NODE="$ROOT/node/bin/node"
+HELPER="$ROOT/app/web/helper.js"
+export MAUSSIAN_LAUNCHER=1
+
+if [ "$(uname -s)" = Darwin ]; then
+  LOG_DIR="$HOME/Library/Logs/Maussian"
+  AGENT="$HOME/Library/LaunchAgents/ai.maussian.helper.plist"
+else
+  LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/maussian"
+  AGENT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/maussian.service"
+fi
+LOG="$LOG_DIR/helper.log"
+
+helper() { "$NODE" "$HELPER" --installed --hosted "$@"; }
+
+autostart_on() {
+  mkdir -p "$(dirname "$AGENT")" "$LOG_DIR"
+  if [ "$(uname -s)" = Darwin ]; then
+    cat > "$AGENT" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>ai.maussian.helper</string>
+  <key>ProgramArguments</key><array><string>$ROOT/bin/maussian</string><string>run</string><string>--background</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$LOG</string>
+  <key>StandardErrorPath</key><string>$LOG</string>
+</dict></plist>
+EOF
+    launchctl bootout "gui/$(id -u)" "$AGENT" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$AGENT"
+  else
+    cat > "$AGENT" <<EOF
+[Unit]
+Description=Maussian local helper
+
+[Service]
+ExecStart=$ROOT/bin/maussian run --background
+Restart=no
+
+[Install]
+WantedBy=default.target
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable maussian.service >/dev/null
+  fi
+  echo "Maussian starts when you log in. Turn it off with: maussian autostart off"
+}
+
+autostart_off() {
+  if [ "$(uname -s)" = Darwin ]; then
+    launchctl bootout "gui/$(id -u)" "$AGENT" 2>/dev/null || true
+  elif command -v systemctl >/dev/null 2>&1; then
+    systemctl --user disable maussian.service >/dev/null 2>&1 || true
+  fi
+  rm -f "$AGENT"
+  echo "Maussian no longer starts when you log in."
+}
+
+usage() {
+  cat <<EOF
+Usage: maussian <command>
+
+  start            start Maussian and open it in your browser (the default)
+  stop             stop it
+  status           whether it's running, and which browsers are paired
+  unpair <id>      forget one browser (an id or prefix from status)
+  unpair-all       forget every paired browser
+  autostart on|off start Maussian when you log in, or don't
+  uninstall        stop it and remove it (your projects and settings stay)
+  version          the installed version
+
+Logs: $LOG
+EOF
+}
+
+cmd=${1:-start}
+[ $# -gt 0 ] && shift
+case $cmd in
+  start)
+    mkdir -p "$LOG_DIR"
+    touch "$LOG"
+    from=$(($(wc -c <"$LOG") + 1))
+    # In the background, so closing this terminal doesn't stop it; it opens the browser itself.
+    nohup "$NODE" "$HELPER" --installed --hosted "$@" >>"$LOG" 2>&1 &
+    pid=$!
+    echo "Starting Maussian..."
+    i=0
+    while [ $i -lt 120 ]; do
+      if tail -c +"$from" "$LOG" | grep -q "is running on this computer\|already running on this computer"; then
+        tail -c +"$from" "$LOG" | grep -v "^ *$" | grep -v "^[0-9][0-9]:" || true
+        exit 0
+      fi
+      if ! kill -0 "$pid" 2>/dev/null; then
+        tail -c +"$from" "$LOG" >&2
+        exit 1
+      fi
+      sleep 0.5
+      i=$((i + 1))
+    done
+    echo "Maussian is still starting. Logs: $LOG"
+    ;;
+  run) exec "$NODE" "$HELPER" --installed --hosted "$@" ;;
+  stop) helper --stop ;;
+  status) helper --status ;;
+  unpair) helper --unpair "${1:-}" ;;
+  unpair-all) helper --unpair-all ;;
+  autostart)
+    case ${1:-} in
+      on) autostart_on ;;
+      off) autostart_off ;;
+      *) echo "Usage: maussian autostart on|off" >&2; exit 2 ;;
+    esac
+    ;;
+  uninstall)
+    helper --stop || true
+    autostart_off >/dev/null
+    link="$HOME/.local/bin/maussian"
+    if [ -L "$link" ]; then rm -f "$link"; fi
+    rm -rf "$ROOT"
+    echo "Removed Maussian. Your projects and settings are still there; the desktop app uses them too."
+    ;;
+  version) cat "$ROOT/VERSION" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

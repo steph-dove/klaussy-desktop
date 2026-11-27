@@ -7,6 +7,10 @@
 //   npm run web -- --unpair <id>   forget one browser (an id or a prefix from --status)
 //   npm run web -- --unpair-all    forget every paired browser, open tabs included
 //   npm run web -- --hosted        open the hosted UI (app.maussian.ai) instead
+//   npm run web -- --stop          stop a running helper
+//   npm run web -- --background    start without opening or printing a link (at login)
+// The installed helper (scripts/build-helper.js) runs this under plain Node
+// through its `maussian` launcher, which sets MAUSSIAN_LAUNCHER.
 //
 // It runs under Electron's Node so node-pty keeps the ABI it was rebuilt for.
 // require('electron') resolves to web/electron-shim.js, so main.js and every
@@ -71,6 +75,15 @@ const PRE_AUTH_MAX_SOCKETS = 8;
 
 const argv = process.argv.slice(2);
 const args = new Set(argv);
+
+// How to name a command in what this prints: the launcher's subcommands when
+// installed, npm's flags from a checkout.
+const LAUNCHER = !!process.env.MAUSSIAN_LAUNCHER;
+function cmd(sub, arg = '') {
+  const tail = arg ? ` ${arg}` : '';
+  if (LAUNCHER) return `maussian ${sub}${tail}`;
+  return sub === 'start' ? 'npm run web' : `npm run web -- --${sub}${tail}`;
+}
 const HOSTED = guards.hostedUi();
 const HOSTED_ORIGINS = [HOSTED.origin];
 
@@ -87,7 +100,9 @@ function openInBrowser(link) {
 // printed when asked for (--no-open), to keep it out of terminal logs otherwise.
 function announce(link, already) {
   const lead = already ? 'Maussian is already running on this computer.' : 'Maussian is running on this computer.';
-  if (args.has('--no-open')) {
+  if (args.has('--background')) {
+    console.log(`\n${lead}\n`);
+  } else if (args.has('--no-open')) {
     console.log(`\n${lead}\nOpen: ${link}\n`);
   } else {
     console.log(`\n${lead} Opened it in your browser.\n`);
@@ -150,17 +165,17 @@ if (args.has('--status')) {
   } else if (holder && holder.kind === 'desktop') {
     lines.push(`  Not running: the desktop app has these settings open (pid ${holder.pid})`);
   } else {
-    lines.push('  Not running. Start it with `npm run web`.');
+    lines.push(`  Not running. Start it with \`${cmd('start')}\`.`);
   }
   lines.push(`  Settings: ${USER_DATA}`);
   const browsers = pairing.listBrowsers(USER_DATA);
-  lines.push('', browsers.length ? `Paired browsers (${browsers.length}):` : 'No paired browsers. `npm run web` pairs the one it opens.');
+  lines.push('', browsers.length ? `Paired browsers (${browsers.length}):` : `No paired browsers. \`${cmd('start')}\` pairs the one it opens.`);
   for (const b of browsers) {
     const used = b.lastSignIn ? `last signed in ${when(b.lastSignIn)}` : 'never signed in';
     lines.push(`  ${b.id.slice(0, 8)}  ${pairing.cleanLabel(b.label) || 'Unnamed browser'}  paired ${when(b.pairedAt)}, ${used}`);
   }
   if (browsers.length) {
-    lines.push('', '  Forget one:  npm run web -- --unpair <id>', '  Forget all:  npm run web -- --unpair-all');
+    lines.push('', `  Forget one:  ${cmd('unpair', '<id>')}`, `  Forget all:  ${cmd('unpair-all')}`);
   }
   console.log(lines.join('\n') + '\n');
   process.exit(0);
@@ -171,9 +186,9 @@ if (args.has('--unpair')) {
   // A following flag (`--unpair --no-open`) is not an id.
   const r = pairing.removeBrowser(USER_DATA, value && !value.startsWith('-') ? value : undefined);
   const why = {
-    missing: 'Say which browser: `npm run web -- --unpair <id>`, with an id from `npm run web -- --status`.',
-    'too-short': 'Give at least the first 4 characters of its id (see `npm run web -- --status`).',
-    'not-found': 'No paired browser has that id (see `npm run web -- --status`).',
+    missing: `Say which browser: \`${cmd('unpair', '<id>')}\`, with an id from \`${cmd('status')}\`.`,
+    'too-short': `Give at least the first 4 characters of its id (see \`${cmd('status')}\`).`,
+    'not-found': `No paired browser has that id (see \`${cmd('status')}\`).`,
     ambiguous: 'More than one paired browser starts with that; give more of the id.',
   };
   if (r.error) {
@@ -187,8 +202,25 @@ if (args.has('--unpair')) {
 // The panic button.
 if (args.has('--unpair-all')) {
   const n = pairing.removeAllBrowsers(USER_DATA);
-  console.log(`\nForgot ${n} paired browser${n === 1 ? '' : 's'}. Running \`npm run web\` pairs this one again.\n`);
+  console.log(`\nForgot ${n} paired browser${n === 1 ? '' : 's'}. Running \`${cmd('start')}\` pairs this one again.\n`);
   process.exit(0);
+}
+
+if (args.has('--stop')) {
+  const holder = instanceLock.currentHolder(USER_DATA);
+  if (!holder || holder.kind !== 'web') {
+    console.log('\nMaussian isn’t running in the browser on this computer.\n');
+    process.exit(0);
+  }
+  // Waited for here, synchronously: everything after this line starts a helper.
+  try { process.kill(holder.pid, 'SIGTERM'); } catch { /* already gone */ }
+  const deadline = Date.now() + 10000;
+  while (instanceLock.isProcessAlive(holder.pid) && Date.now() < deadline) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  }
+  const stopped = !instanceLock.isProcessAlive(holder.pid);
+  console.log(stopped ? '\nStopped Maussian.\n' : `\nMaussian (pid ${holder.pid}) didn’t stop within 10 seconds.\n`);
+  process.exit(stopped ? 0 : 1);
 }
 
 {
