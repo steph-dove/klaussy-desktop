@@ -10,6 +10,7 @@ const pages = require('../../web/pages');
 const { PAGES } = require('../../web/window-policy');
 
 const ROOT = path.join(__dirname, '..', '..');
+const RELEASE = { version: '1.2.3', url: 'https://github.com/o/r/releases/download/helper-v1.2.3', sha256: { 'linux-x64': 'a'.repeat(64) } };
 
 test('the build carries every ../node_modules file a renderer page loads', () => {
   const refs = new Set();
@@ -25,7 +26,8 @@ test('the build carries every ../node_modules file a renderer page loads', () =>
 test('hosted pages: the marked bridge first, the helper in connect-src, an integrity hash that matches', () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maussian-web-ui-'));
   try {
-    build(out);
+    build(out, { release: RELEASE });
+    assert.match(fs.readFileSync(path.join(out, 'install.sh'), 'utf8'), /\nVERSION='1\.2\.3'\n/);
     for (const page of PAGES) {
       const html = fs.readFileSync(path.join(out, 'renderer', page), 'utf8');
       assert.match(html, /<script src="\.\.\/web\/bridge\.js" integrity="sha384-[^"]+" data-hosted="1"><\/script>/, page);

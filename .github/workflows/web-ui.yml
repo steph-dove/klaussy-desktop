@@ -16,6 +16,8 @@ on:
       - 'web/bridge.js'
       - 'web/pages.js'
       - 'web/window-policy.js'
+      - 'web/install.sh'
+      - 'web/helper-release.json'
       - 'preload.js'
       - 'scripts/build-web-ui.js'
       - 'package-lock.json'
@@ -43,7 +45,7 @@ jobs:
           cache: npm
       # No install scripts: the UI needs the packages' files, not Electron or node-pty.
       - run: npm ci --ignore-scripts
-      - run: node --require ./test/setup.js --test test/util/build-web-ui.test.js test/util/web-guards.test.js
+      - run: node --require ./test/setup.js --test test/util/build-web-ui.test.js test/util/web-guards.test.js test/util/install.test.js
       - run: node scripts/build-web-ui.js dist-web
 
       # The AWS CLI assumes the role with GitHub's OIDC token itself, so no

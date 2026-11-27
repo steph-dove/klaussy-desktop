@@ -37,7 +37,8 @@
     "voice:fetch": "node scripts/fetch-voice-model.js",
     "web": "node web/start.js",
     "build:web-ui": "node scripts/build-web-ui.js",
-    "build:helper": "node scripts/build-helper.js"
+    "build:helper": "node scripts/build-helper.js",
+    "release:helper": "node scripts/release-helper.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",

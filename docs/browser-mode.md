@@ -187,11 +187,42 @@ to `~/Library/Logs/Maussian/helper.log` (macOS) or
 `~/.local/state/maussian/helper.log`. At login it runs with `--background`,
 which neither opens a tab nor prints a pairing code.
 
+**Installing it.** The hosted page's connect card shows, with a Copy button:
+
+```sh
+curl -fsSL https://desktop.maussian.ai/desktop/install.sh | sh
+```
+
+`web/install.sh` picks the archive for the computer (glibc 2.28 or newer on
+Linux), downloads it from the `helper-v<version>` GitHub release, checks it
+against a checksum written into the script itself, and unpacks it to
+`~/.maussian` (`MAUSSIAN_HOME` to move it). It links `~/.local/bin/maussian`,
+asks "Start Maussian when you log in?" (`MAUSSIAN_AUTOSTART=1|0` answers up
+front; with no terminal it's no), then runs `maussian start`. Running it again
+upgrades: it stops the installed helper first, and changes nothing if that
+fails; a failed swap puts the old install back. It leaves alone a folder that
+isn't an install, and a `~/.local/bin/maussian` that points anywhere but a
+Maussian install.
+
+The checksums come from `web/helper-release.json`, which
+`scripts/build-web-ui.js` writes into the deployed copy, so trusting the
+installer means trusting desktop.maussian.ai and the reviewed commit, not the
+download host. Releasing, from local builds like the desktop app:
+
+```sh
+npm run build:helper -- --platform darwin-arm64   # and darwin-x64, linux-x64, linux-arm64
+npm run release:helper    # uploads to helper-v<version> (a prerelease), writes web/helper-release.json
+```
+
+Commit `web/helper-release.json`; the installer uses the new archives once main
+deploys the hosted UI. A platform with no archive yet gets "no build for
+<platform> yet". The UI build refuses an empty release, so the connect card
+never points at an installer with nothing in it. An archive already on the
+release isn't replaced, since a deployed installer may hold its checksum;
+bump the version, or pass `--replace` and deploy the new checksums at once.
+
 Still to do:
 
-- The install script (`curl … | sh`) that downloads and checks an archive,
-  unpacks it to `~/.maussian` and offers autostart; and the connect card
-  showing it.
 - Drop `'unsafe-inline'` and `'unsafe-eval'` from the pages' script-src (inline
   handlers in the renderer, Monaco's loader).
 
@@ -290,7 +321,7 @@ Batch 3 (done):
 
 1. The landing page's "Open Maussian" links to desktop.maussian.ai.
 2. With no helper on 127.0.0.1, the page shows one card, "Connect your
-   computer", with a copy button for `curl -fsSL https://maussian.ai/install | sh`
+   computer", with a copy button for `curl -fsSL https://desktop.maussian.ai/desktop/install.sh | sh`
    (`brew` and `npx` behind "other ways") and a link to the trust page.
 3. The install asks one question, "Start Maussian when you log in? (Y/n)", then
    opens `desktop.maussian.ai/desktop/#pair=<one-time token>`.

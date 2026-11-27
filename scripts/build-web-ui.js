@@ -14,6 +14,7 @@ const path = require('path');
 const crypto = require('crypto');
 const pages = require('../web/pages');
 const { PAGES } = require('../web/window-policy');
+const { readRelease, renderInstaller } = require('./helper-release');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -56,7 +57,8 @@ function withIntegrity(html, pageDir) {
   });
 }
 
-function build(out) {
+// release: the helper release for the installer; web/helper-release.json by default.
+function build(out, { release = readRelease() } = {}) {
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
   fs.cpSync(path.join(ROOT, 'renderer'), path.join(out, 'renderer'), {
@@ -72,12 +74,19 @@ function build(out) {
     const html = pages.injectBridge(fs.readFileSync(path.join(ROOT, 'renderer', page), 'utf8'), { hosted: true });
     fs.writeFileSync(path.join(pageDir, page), withIntegrity(html, pageDir));
   }
+  // At desktop.maussian.ai/desktop/install.sh, where the connect card points.
+  fs.writeFileSync(path.join(out, 'install.sh'), renderInstaller(fs.readFileSync(path.join(ROOT, 'web/install.sh'), 'utf8'), release));
   return out;
 }
 
 if (require.main === module) {
   const out = path.resolve(process.argv[2] || path.join(ROOT, 'dist-web'));
-  build(out);
+  try {
+    build(out);
+  } catch (err) {
+    console.error(`build-web-ui: ${err.message}`);
+    process.exit(1);
+  }
   console.log(`Built the hosted UI in ${out}`);
 }
 

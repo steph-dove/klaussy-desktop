@@ -63,17 +63,22 @@
     if (!port) throw Object.assign(new Error('Maussian’s port isn’t known yet'), { status: 0 });
     return 'http://127.0.0.1:' + port + p;
   }
+  // The installer scripts/build-web-ui.js deploys beside the hosted UI. Fixed, not
+  // from location: the helper it installs only accepts that host (web/guards.js).
+  var INSTALL = 'curl -fsSL https://desktop.maussian.ai/desktop/install.sh | sh';
   var NOT_FOUND = HOSTED
-    ? 'Couldn’t reach Maussian on this computer. Start it in a terminal, and if it’s running, allow this page to reach '
-      + 'your local network when the browser asks (Safari can’t; use the link the terminal prints):'
-    : 'Maussian isn’t running on this computer. Start it in a terminal:';
+    ? 'Maussian runs on your computer, next to your code. Install it with this in a terminal (macOS or Linux); '
+      + 'it opens this page signed in:'
+    : 'Maussian isn’t running on this computer. Run this in a terminal, in your maussian-desktop folder:';
+  var NOT_FOUND_NOTE = 'Already installed? Run maussian start. If it’s running, allow this page to reach your local '
+    + 'network when the browser asks (Safari can’t; use the link maussian start prints).';
   // preload.js reads process.platform; the real value arrives with the bind.
   window.__maussianProcess = { platform: '', env: {}, versions: {} };
   // Nothing here needs the tab that opened this one.
   try { if (window.opener) window.opener = null; } catch (_e) { /* cross-origin opener */ }
 
   // A full-page card in place of the app: the connect card, or a closed window.
-  function showCard(title, text, code) {
+  function showCard(title, text, code, note) {
     var paint = function () {
       document.body.innerHTML = '';
       document.body.style.cssText = 'margin:0;font:15px/1.5 system-ui,sans-serif;background:#f6f5f2;color:#1d1d1b;display:flex;align-items:center;justify-content:center;min-height:100vh';
@@ -86,10 +91,30 @@
       p.textContent = text;
       card.appendChild(h); card.appendChild(p);
       if (code) {
+        var row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:8px;align-items:stretch;margin:16px 0 0';
         var pre = document.createElement('pre');
         pre.textContent = code;
-        pre.style.cssText = 'background:#f0efec;padding:10px 12px;border-radius:8px;font-size:14px';
-        card.appendChild(pre);
+        pre.style.cssText = 'flex:1;margin:0;background:#f0efec;padding:10px 12px;border-radius:8px;font-size:14px;white-space:pre-wrap;word-break:break-all';
+        var copy = document.createElement('button');
+        copy.type = 'button';
+        copy.textContent = 'Copy';
+        copy.setAttribute('aria-label', 'Copy command');
+        copy.style.cssText = 'font:14px system-ui,sans-serif;padding:0 14px;border-radius:8px;border:1px solid #dddcd7;background:#fff;color:#1d1d1b;cursor:pointer';
+        // Screen readers don't announce a button's own text changing; this they do.
+        var status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        status.style.cssText = 'margin:8px 0 0;font-size:13px;color:#5c5b57;min-height:1em';
+        copy.onclick = function () { copyCode(code, pre, copy, status); };
+        row.appendChild(pre); row.appendChild(copy);
+        card.appendChild(row);
+        card.appendChild(status);
+      }
+      if (note) {
+        var small = document.createElement('p');
+        small.textContent = note;
+        small.style.cssText = 'margin:16px 0 0;font-size:13px;color:#5c5b57';
+        card.appendChild(small);
       }
       document.body.appendChild(card);
     };
@@ -97,10 +122,40 @@
     if (document.readyState !== 'loading') paint(); else document.addEventListener('DOMContentLoaded', paint);
   }
 
-  function showConnect(reason) {
-    showCard('Connect your computer',
-      reason || 'Maussian runs on your machine. Start it in a terminal, and it opens this page signed in:',
-      HOSTED ? 'npm run web -- --hosted' : 'npm run web');
+  // Clipboard needs a secure context, which both the hosted page and 127.0.0.1
+  // are; if it's refused anyway, select the text so a keystroke copies it.
+  function copyCode(code, pre, button, status) {
+    var done = function (label, said) {
+      button.textContent = label;
+      status.textContent = said;
+      setTimeout(function () { button.textContent = 'Copy'; }, 2000);
+    };
+    var select = function () {
+      var range = document.createRange();
+      range.selectNodeContents(pre);
+      var sel = window.getSelection();
+      sel.removeAllRanges(); sel.addRange(range);
+      var keys = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '\u2318C' : 'Ctrl+C';
+      done('Press ' + keys, 'The command is selected. Press ' + keys + ' to copy it.');
+    };
+    if (!navigator.clipboard || !navigator.clipboard.writeText) return select();
+    navigator.clipboard.writeText(code).then(function () { done('Copied', 'Copied the command.'); }, select);
+  }
+
+  // Hosted, the command is the installer when nothing answered, and otherwise
+  // `maussian start`, which opens this page paired whether or not it's running.
+  // From a checkout, `npm run web` does both.
+  function showConnect(reason, notFound) {
+    if (!HOSTED) {
+      return showCard('Connect your computer',
+        reason || 'Maussian runs on your machine. Run this in a terminal, in your maussian-desktop folder, and it opens this page signed in:',
+        'npm run web');
+    }
+    var checkout = 'From a maussian-desktop checkout, npm run web -- --hosted does the same.';
+    if (notFound) return showCard('Connect your computer', reason, INSTALL, NOT_FOUND_NOTE + ' ' + checkout);
+    // Only reached once a helper answered, so it's installed (or run from a checkout).
+    showCard('Connect your computer', reason || 'Start Maussian with this in a terminal, and it opens this page signed in:',
+      'maussian start', checkout);
   }
 
   function showClosed() {
@@ -274,7 +329,7 @@
       session.setItem(TICKET_KEY, t);
       location.replace(location.pathname + location.search + (forWin ? '#win=' + forWin[1] : ''));
     }, function (err) {
-      if (err && err.notRunning) return showConnect(NOT_FOUND);
+      if (err && err.notRunning) return showConnect(NOT_FOUND, true);
       if (err && err.status === 401) return showConnect(HOSTED
         ? 'This browser isn’t paired with Maussian yet. Start it with this, and it opens this page paired:' : null);
       showConnect('Couldn’t sign in to Maussian (' + (err && err.message || err) + '). Start it again in a terminal:');
@@ -293,13 +348,13 @@
     // 410: the window this tab was opened for is gone (closed, or it waited too
     // long behind a popup blocker).
     if (err.status === 410) return showClosed();
-    if (err.status !== 401 && !HOSTED) return showConnect(NOT_FOUND);
+    if (err.status !== 401 && !HOSTED) return showConnect(NOT_FOUND, true);
     // Hosted, a helper that restarted may be on another port: look again, and
     // keep the ticket, which still works if it's the same helper.
     if (err.status !== 401) {
-      if (!takeAttempt()) return showConnect(NOT_FOUND);
+      if (!takeAttempt()) return showConnect(NOT_FOUND, true);
       showCard('Connecting', 'Looking for Maussian on this computer\u2026');
-      return findHelper().then(function () { location.reload(); }, function () { showConnect(NOT_FOUND); });
+      return findHelper().then(function () { location.reload(); }, function () { showConnect(NOT_FOUND, true); });
     }
     if (session) session.removeItem(TICKET_KEY);
     return signInAndReload();
