@@ -25,6 +25,34 @@ test('Origin must be the helper’s own page', () => {
   assert.strictEqual(guards.originOk(undefined, 43117), false);
 });
 
+test('the hosted UI’s origin is allowed only when it’s the one named', () => {
+  const hosted = ['https://app.maussian.ai'];
+  assert.strictEqual(guards.originOk('https://app.maussian.ai', 43117, hosted), true);
+  assert.strictEqual(guards.originOk('https://app.maussian.ai', 43117), false);
+  assert.strictEqual(guards.originOk('https://app.maussian.ai.evil.example', 43117, hosted), false);
+  assert.strictEqual(guards.originOk('http://app.maussian.ai', 43117, hosted), false);
+});
+
+test('MAUSSIAN_WEB_UI: https anywhere, http only on this machine, no fragment', () => {
+  assert.deepStrictEqual(guards.hostedUi({}), { url: guards.HOSTED_UI, origin: 'https://app.maussian.ai' });
+  assert.strictEqual(guards.hostedUi({ MAUSSIAN_WEB_UI: 'http://localhost:8099/renderer/index.html' }).origin, 'http://localhost:8099');
+  assert.throws(() => guards.hostedUi({ MAUSSIAN_WEB_UI: 'http://example.com/renderer/index.html' }));
+  assert.throws(() => guards.hostedUi({ MAUSSIAN_WEB_UI: 'https://example.com/#pair=x' }));
+  assert.throws(() => guards.hostedUi({ MAUSSIAN_WEB_UI: 'https://u:p@example.com/' }));
+  assert.throws(() => guards.hostedUi({ MAUSSIAN_WEB_UI: 'not a url' }));
+});
+
+test('CORS headers go to the hosted origin only, the network grant only when asked', () => {
+  const hosted = ['https://app.maussian.ai'];
+  assert.strictEqual(guards.corsHeaders('https://evil.example', hosted), null);
+  assert.strictEqual(guards.corsHeaders(undefined, hosted), null);
+  assert.deepStrictEqual(guards.corsHeaders('https://app.maussian.ai', hosted),
+    { 'Access-Control-Allow-Origin': 'https://app.maussian.ai', Vary: 'Origin' });
+  const pre = guards.corsHeaders('https://app.maussian.ai', hosted, { preflight: true });
+  assert.strictEqual(pre['Access-Control-Allow-Private-Network'], undefined);
+  assert.strictEqual(guards.corsHeaders('https://app.maussian.ai', hosted, { preflight: true, privateNetwork: true })['Access-Control-Allow-Private-Network'], 'true');
+});
+
 test('only the preload’s sync channel is reachable synchronously', () => {
   assert.ok(guards.SYNC_CHANNELS.has('get-providers-sync'));
   assert.ok(!guards.SYNC_CHANNELS.has('subscribe-terminal'));

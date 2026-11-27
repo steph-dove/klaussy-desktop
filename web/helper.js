@@ -6,6 +6,7 @@
 //   npm run web -- --status        is it running, and which browsers are paired
 //   npm run web -- --unpair <id>   forget one browser (an id or a prefix from --status)
 //   npm run web -- --unpair-all    forget every paired browser, open tabs included
+//   npm run web -- --hosted        open the hosted UI (app.maussian.ai) instead
 //
 // It runs under Electron's Node so node-pty keeps the ABI it was rebuilt for.
 // require('electron') resolves to web/electron-shim.js, so main.js and every
@@ -17,7 +18,8 @@
 //   * listens on 127.0.0.1 only;
 //   * every HTTP request must carry a Host of 127.0.0.1:<port> or
 //     localhost:<port> (DNS rebinding);
-//   * every POST and the WebSocket require an allowed Origin;
+//   * every POST and the WebSocket require an allowed Origin: the helper's own,
+//     or the hosted UI's (guards.hostedUi), which alone gets CORS headers;
 //   * a browser pairs once with a one-time code from the helper's link and a
 //     non-extractable WebCrypto key, then signs in by signing a challenge
 //     (main/util/web-pairing.js). The session ticket it gets lives only in this
@@ -37,6 +39,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const guards = require('./guards');
 const policy = require('./window-policy');
+const pages = require('./pages');
 
 const SHIM = require.resolve('./electron-shim');
 // electron-log picks its plain-Node build outside Electron, which has no
@@ -68,6 +71,12 @@ const PRE_AUTH_MAX_SOCKETS = 8;
 
 const argv = process.argv.slice(2);
 const args = new Set(argv);
+const HOSTED = guards.hostedUi();
+const HOSTED_ORIGINS = [HOSTED.origin];
+
+function hostedLink(code, onPort) {
+  return `${HOSTED.url}#pair=${code}&port=${onPort}`;
+}
 
 function openInBrowser(link) {
   const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
@@ -187,7 +196,9 @@ if (args.has('--unpair-all')) {
   if (!taken.ok) {
     const holder = taken.holder || {};
     if (holder.kind === 'web') {
-      const link = instanceLock.browserUrl(USER_DATA, holder);
+      const link = args.has('--hosted') && Number.isInteger(holder.port)
+        ? hostedLink(pairing.mintPairCode(USER_DATA), holder.port)
+        : instanceLock.browserUrl(USER_DATA, holder);
       if (link) announce(link, true);
       else console.log('\nMaussian is already starting on this computer. Try again in a moment.\n');
       process.exit(0);
@@ -477,7 +488,7 @@ const TYPES = {
 
 let port = null; // set once listening; every check before then fails closed
 const hostOk = (host) => port != null && guards.hostOk(host, port);
-const originOk = (origin) => port != null && guards.originOk(origin, port);
+const originOk = (origin) => port != null && guards.originOk(origin, port, HOSTED_ORIGINS);
 
 function send(res, status, body, type) {
   if (res.headersSent) { res.end(); return; }
@@ -505,17 +516,12 @@ function readBody(req, limit = 1 << 20) {
   });
 }
 
-// A renderer page with the bridge and the wrapped preload ahead of its own
-// scripts, which expect window.klaus to exist when they run.
 function renderPage(page) {
-  const html = fs.readFileSync(path.join(ROOT, 'renderer', page), 'utf8');
-  return html.replace('<title>', '<script src="/web/bridge.js"></script><script src="/web/preload.js"></script>\n  <title>');
+  return pages.injectBridge(fs.readFileSync(path.join(ROOT, 'renderer', page), 'utf8'));
 }
 
 function renderPreload() {
-  const src = fs.readFileSync(path.join(ROOT, 'preload.js'), 'utf8');
-  const proc = JSON.stringify({ platform: process.platform, env: {}, versions: {} });
-  return `(function (require, process) {\n${src}\n})(window.__maussianRequire, ${proc});\n`;
+  return pages.wrapPreload(fs.readFileSync(path.join(ROOT, 'preload.js'), 'utf8'));
 }
 
 async function handlePost(req, res, url) {
@@ -601,6 +607,8 @@ function handleGet(req, res, url) {
     return res.end();
   }
   if (rel === 'favicon.ico') rel = 'icon.png';
+  // The hosted UI's port probe; it reveals nothing but that it's Maussian.
+  if (rel === '__hello') return send(res, 200, encode({ app: 'maussian' }), 'application/json');
   const page = rel.startsWith('renderer/') && rel.slice('renderer/'.length);
   if (page && policy.PAGES.has(page)) {
     // frame-ancestors only works as a header; the page's <meta> CSP can't set it.
@@ -629,6 +637,17 @@ const server = http.createServer((req, res) => {
   try {
     if (!hostOk(req.headers.host)) return send(res, 403, 'Forbidden');
     const url = new URL(req.url, `http://${req.headers.host}`);
+    const origin = req.headers.origin;
+    if (req.method === 'OPTIONS') {
+      const pre = port != null && guards.corsHeaders(origin, HOSTED_ORIGINS, {
+        preflight: true, privateNetwork: req.headers['access-control-request-private-network'] === 'true',
+      });
+      if (!pre) return send(res, 403, 'Forbidden');
+      res.writeHead(204, pre);
+      return res.end();
+    }
+    const cors = guards.corsHeaders(origin, HOSTED_ORIGINS);
+    if (cors) for (const [k, v] of Object.entries(cors)) res.setHeader(k, v);
     if (req.method === 'POST') {
       handlePost(req, res, url).catch((err) => {
         console.error('[web] POST failed:', err);
@@ -728,7 +747,8 @@ function onListening() {
   // The desktop app and a second `npm run web` find us through the lock.
   instanceLock.update(USER_DATA, { port });
   electron.__web.markReady();
-  announce(`http://127.0.0.1:${port}/renderer/index.html#pair=${pairing.mintPairCode(USER_DATA)}`, false);
+  const code = pairing.mintPairCode(USER_DATA);
+  announce(args.has('--hosted') ? hostedLink(code, port) : `http://127.0.0.1:${port}/renderer/index.html#pair=${code}`, false);
 }
 
 // Another program may own the default port; the lock file records the one we

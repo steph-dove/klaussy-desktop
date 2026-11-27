@@ -1,6 +1,8 @@
 node_modules
 node_modules/
 dist/
+# scripts/build-web-ui.js output
+dist-web/
 out/
 # build/ is electron-builder's output dir — ignore everything *inside* it
 # but allow the source files we ship (entitlements + notarize hook). Using

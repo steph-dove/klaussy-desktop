@@ -35,7 +35,8 @@
     "release:mac": "node scripts/release-mac.js",
     "postinstall": "node scripts/postinstall.js",
     "voice:fetch": "node scripts/fetch-voice-model.js",
-    "web": "node web/start.js"
+    "web": "node web/start.js",
+    "build:web-ui": "node scripts/build-web-ui.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",

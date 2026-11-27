@@ -1,0 +1,68 @@
+name: Deploy the hosted UI
+
+# Builds the renderer as the hosted UI (scripts/build-web-ui.js) and puts it at
+# app.maussian.ai/desktop/, where it drives the browser-mode helper on
+# 127.0.0.1. Only main deploys: whatever is in that bucket can drive every
+# paired helper, so nothing else may write to it. The bucket, distribution and
+# role come from klaussy-cloud's infra/app/desktop_ui.tf; its outputs go into
+# this repo's Actions variables WEB_UI_ROLE_ARN, WEB_UI_BUCKET and
+# WEB_UI_DISTRIBUTION_ID. Until they're set this builds and checks, and stops.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'renderer/**'
+      - 'web/bridge.js'
+      - 'web/pages.js'
+      - 'web/window-policy.js'
+      - 'preload.js'
+      - 'scripts/build-web-ui.js'
+      - 'package-lock.json'
+      - '.github/workflows/web-ui.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: web-ui
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: web-ui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      # No install scripts: the UI needs the packages' files, not Electron or node-pty.
+      - run: npm ci --ignore-scripts
+      - run: node --require ./test/setup.js --test test/util/build-web-ui.test.js test/util/web-guards.test.js
+      - run: node scripts/build-web-ui.js dist-web
+
+      # The AWS CLI assumes the role with GitHub's OIDC token itself, so no
+      # third-party action sees the credentials.
+      - name: Upload
+        if: github.ref == 'refs/heads/main' && vars.WEB_UI_ROLE_ARN != ''
+        env:
+          AWS_ROLE_ARN: ${{ vars.WEB_UI_ROLE_ARN }}
+          AWS_WEB_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/oidc-token
+          AWS_ROLE_SESSION_NAME: web-ui-${{ github.run_id }}
+          AWS_REGION: us-east-1
+          BUCKET: ${{ vars.WEB_UI_BUCKET }}
+          DISTRIBUTION: ${{ vars.WEB_UI_DISTRIBUTION_ID }}
+        run: |
+          curl -sSf --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er .value > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+          # Pages pin each file by integrity hash: files first, then the pages
+          # that name them, then what's gone. Everything revalidates.
+          aws s3 sync dist-web/ "s3://$BUCKET/desktop/" --exclude "*.html" --cache-control "no-cache"
+          aws s3 sync dist-web/ "s3://$BUCKET/desktop/" --exclude "*" --include "*.html" --cache-control "no-cache"
+          aws s3 sync dist-web/ "s3://$BUCKET/desktop/" --delete --cache-control "no-cache"
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths "/desktop/*"

@@ -91,7 +91,7 @@ function request(method, reqPath, { headers = {}, body } = {}) {
     }, (res) => {
       let data = '';
       res.on('data', (d) => { data += d; });
-      res.on('end', () => resolve({ status: res.statusCode, body: data }));
+      res.on('end', () => resolve({ status: res.statusCode, body: data, headers: res.headers }));
     });
     req.on('error', reject);
     if (body !== undefined) req.write(typeof body === 'string' ? body : JSON.stringify(body));
@@ -210,6 +210,50 @@ test('signing in: only the paired key’s signature on a fresh challenge gets a 
   // /__sync answers the one channel the preload needs, nothing else.
   assert.equal((await post('/__sync', { winId, ch: 'subscribe-terminal', args: ['x'] }, { 'X-Maussian-Ticket': ticket })).status, 400);
   assert.equal((await post('/__sync', { winId, ch: 'get-providers-sync' }, { 'X-Maussian-Ticket': ticket })).status, 200);
+});
+
+// ---- the hosted UI (app.maussian.ai) ----------------------------------------------------
+
+const HOSTED = 'https://app.maussian.ai';
+
+test('the hosted UI gets CORS and the local network preflight; other sites get neither', async () => {
+  const pre = await request('OPTIONS', '/__pair', { headers: {
+    Origin: HOSTED, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Private-Network': 'true',
+  } });
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers['access-control-allow-origin'], HOSTED);
+  assert.equal(pre.headers['access-control-allow-private-network'], 'true');
+  assert.match(pre.headers['access-control-allow-headers'], /X-Maussian-Ticket/);
+  assert.equal((await request('OPTIONS', '/__pair', { headers: { Origin: 'https://evil.example' } })).status, 403);
+  const plain = await request('OPTIONS', '/__bind', { headers: { Origin: HOSTED, 'Access-Control-Request-Method': 'POST' } });
+  assert.equal(plain.status, 204);
+  assert.equal(plain.headers['access-control-allow-private-network'], undefined); // only when asked
+  // The hosted origin doesn't excuse a rebinding Host.
+  assert.equal((await request('POST', '/__pair', { body: '{}', headers: { Origin: HOSTED, Host: `evil.example:${port}` } })).status, 403);
+
+  const hello = await request('GET', '/__hello', { headers: { Origin: HOSTED } });
+  assert.deepEqual(json(hello), { app: 'maussian' });
+  assert.equal(hello.headers['access-control-allow-origin'], HOSTED);
+  const evil = await request('GET', '/__hello', { headers: { Origin: 'https://evil.example' } });
+  assert.equal(evil.headers['access-control-allow-origin'], undefined);
+});
+
+test('`--hosted` links the hosted UI with the port, and it pairs, signs in and opens the socket', async () => {
+  const { out } = await run(['--hosted']);
+  const m = /Open: https:\/\/app\.maussian\.ai\/desktop\/renderer\/index\.html#pair=([A-Za-z0-9_-]{43})&port=(\d+)/.exec(out);
+  assert.ok(m, out);
+  assert.equal(Number(m[2]), port);
+  const b = newBrowser();
+  const as = { Origin: HOSTED };
+  const paired = await post('/__pair', { code: m[1], publicKey: b.publicKey }, as);
+  assert.equal(paired.status, 200);
+  assert.equal(paired.headers['access-control-allow-origin'], HOSTED);
+  const { browserId } = json(paired);
+  const { challenge } = json(await post('/__challenge', { browserId }, as));
+  const { ticket } = json(await post('/__session', { browserId, challenge, signature: b.sign(challenge) }, as));
+  assert.equal((await post('/__bind', {}, { ...as, 'X-Maussian-Ticket': ticket })).status, 200);
+  // Past the upgrade: the socket then wants a hello like any other.
+  assert.equal((await socket({ wsOrigin: HOSTED })).closed, 4401);
 });
 
 // ---- the socket ---------------------------------------------------------------------

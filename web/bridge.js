@@ -14,6 +14,11 @@
   var WIN_KEY = 'maussian.win';
   var ATTEMPTS_KEY = 'maussian.signin';
   var KEY_UNSAVED_KEY = 'maussian.key-unsaved';
+  var PORT_KEY = 'maussian.port';
+  // The helper's default first port and how many it tries (web/helper.js); only
+  // the probe uses them, since MAUSSIAN_PORT can move the helper elsewhere.
+  var BASE_PORT = 43117;
+  var PORT_TRIES = 10;
 
   // ---- signing in -------------------------------------------------------------
   // This browser holds a non-extractable ECDSA key in IndexedDB, registered
@@ -36,8 +41,34 @@
   // the window it's for (#win=); it already has the ticket.
   var pairCode = location.hash.match(/(?:^#|&)pair=([A-Za-z0-9_-]{43})/);
   var forWin = location.hash.match(/(?:^#|&)win=(\d+)/);
+  var linkPort = location.hash.match(/(?:^#|&)port=(\d{1,5})(?:&|$)/);
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   var ticket = (session && session.getItem(TICKET_KEY)) || '';
+
+  // The hosted build (web/pages.js) marks this tag; pages sit at <BASE>renderer/<page> either way.
+  var HOSTED = !!(document.currentScript && document.currentScript.getAttribute('data-hosted') === '1');
+  var BASE = location.pathname.slice(0, location.pathname.lastIndexOf('/renderer/') + 1) || '/';
+  var port = null;
+  if (HOSTED) {
+    var savedPort = session && session.getItem(PORT_KEY);
+    port = validPort(linkPort && linkPort[1]) || validPort(savedPort);
+    if (linkPort && port && session) session.setItem(PORT_KEY, String(port));
+  }
+  function validPort(p) {
+    var n = Number(p);
+    return Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : null;
+  }
+  function helperUrl(p) {
+    if (!HOSTED) return p;
+    if (!port) throw Object.assign(new Error('Maussian’s port isn’t known yet'), { status: 0 });
+    return 'http://127.0.0.1:' + port + p;
+  }
+  var NOT_FOUND = HOSTED
+    ? 'Couldn’t reach Maussian on this computer. Start it in a terminal, and if it’s running, allow this page to reach '
+      + 'your local network when the browser asks (Safari can’t; use the link the terminal prints):'
+    : 'Maussian isn’t running on this computer. Start it in a terminal:';
+  // preload.js reads process.platform; the real value arrives with the bind.
+  window.__maussianProcess = { platform: '', env: {}, versions: {} };
   // Nothing here needs the tab that opened this one.
   try { if (window.opener) window.opener = null; } catch (_e) { /* cross-origin opener */ }
 
@@ -62,12 +93,14 @@
       }
       document.body.appendChild(card);
     };
-    if (document.body) paint(); else document.addEventListener('DOMContentLoaded', paint);
+    // While loading, every card waits for the parse, so a later card can't be painted over by an earlier one.
+    if (document.readyState !== 'loading') paint(); else document.addEventListener('DOMContentLoaded', paint);
   }
 
   function showConnect(reason) {
     showCard('Connect your computer',
-      reason || 'Maussian runs on your machine. Start it in a terminal, and it opens this page signed in:', 'npm run web');
+      reason || 'Maussian runs on your machine. Start it in a terminal, and it opens this page signed in:',
+      HOSTED ? 'npm run web -- --hosted' : 'npm run web');
   }
 
   function showClosed() {
@@ -101,7 +134,7 @@
 
   function syncPost(url, body) {
     var x = new XMLHttpRequest();
-    x.open('POST', url, false);
+    x.open('POST', helperUrl(url), false);
     x.setRequestHeader('Content-Type', 'application/json');
     x.setRequestHeader('X-Maussian-Ticket', ticket);
     x.send(encode(body));
@@ -114,7 +147,7 @@
   }
 
   function postJson(url, body) {
-    return fetch(url, {
+    return fetch(helperUrl(url), {
       method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }).then(function (r) {
       if (!r.ok) throw Object.assign(new Error('Helper answered ' + r.status), { status: r.status });
@@ -198,22 +231,52 @@
     });
   }
 
+  // The first of these requests is the one Chrome asks local network access for.
+  function hello(p) {
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = ctl && setTimeout(function () { ctl.abort(); }, 4000);
+    var opts = { credentials: 'omit', cache: 'no-store', signal: ctl && ctl.signal };
+    opts.targetAddressSpace = 'loopback';
+    return fetch('http://127.0.0.1:' + p + '/__hello', opts).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (j) { return j && j.app === 'maussian' ? p : null; }, function () { return null; })
+      .then(function (v) { if (timer) clearTimeout(timer); return v; });
+  }
+  function findHelper() {
+    if (!HOSTED) return Promise.resolve();
+    var order = [];
+    if (port) order.push(port);
+    for (var i = 0; i < PORT_TRIES; i++) if (BASE_PORT + i !== port) order.push(BASE_PORT + i);
+    var next = function (k) {
+      if (k >= order.length) return Promise.reject(Object.assign(new Error('Maussian isn’t running on this computer'), { status: 0, notRunning: true }));
+      return hello(order[k]).then(function (found) { return found || next(k + 1); });
+    };
+    return next(0).then(function (found) {
+      port = found;
+      if (session) session.setItem(PORT_KEY, String(found));
+    });
+  }
+
   // Sign in, then reload so the app's scripts run against a live connection.
   // A few tries a minute at most, so a helper that keeps refusing can't loop.
-  function signInAndReload() {
+  function takeAttempt() {
     var now = Date.now();
     var tries = [];
     try { tries = JSON.parse((session && session.getItem(ATTEMPTS_KEY)) || '[]').filter(function (t) { return now - t < 60000; }); } catch (_e) { tries = []; }
-    if (!session || tries.length >= 3) {
-      return showConnect('Couldn’t sign in to Maussian from this tab. Start it again in a terminal:');
-    }
+    if (!session || tries.length >= 3) return false;
     session.setItem(ATTEMPTS_KEY, JSON.stringify(tries.concat(now)));
+    return true;
+  }
+  function signInAndReload() {
+    if (!takeAttempt()) return showConnect('Couldn’t sign in to Maussian from this tab. Start it again in a terminal:');
     showCard('Signing in', 'Connecting to Maussian on this computer\u2026');
-    signIn(pairCode && pairCode[1]).then(function (t) {
+    findHelper().then(function () { return signIn(pairCode && pairCode[1]); }).then(function (t) {
       session.setItem(TICKET_KEY, t);
       location.replace(location.pathname + location.search + (forWin ? '#win=' + forWin[1] : ''));
     }, function (err) {
-      if (err && err.status === 401) return showConnect(null);
+      if (err && err.notRunning) return showConnect(NOT_FOUND);
+      if (err && err.status === 401) return showConnect(HOSTED
+        ? 'This browser isn’t paired with Maussian yet. Start it with this, and it opens this page paired:' : null);
       showConnect('Couldn’t sign in to Maussian (' + (err && err.message || err) + '). Start it again in a terminal:');
     });
   }
@@ -221,7 +284,7 @@
   // ---- bind this tab to a window in the helper -------------------------------
   var bound;
   try {
-    if (!ticket) throw Object.assign(new Error('Not signed in'), { status: 401 });
+    if (!ticket || (HOSTED && !port)) throw Object.assign(new Error('Not signed in'), { status: 401 });
     bound = forWin
       ? syncPost('/__bind', { winId: forWin[1], forWin: true })
       : syncPost('/__bind', { winId: session && session.getItem(WIN_KEY) });
@@ -230,17 +293,25 @@
     // 410: the window this tab was opened for is gone (closed, or it waited too
     // long behind a popup blocker).
     if (err.status === 410) return showClosed();
-    if (err.status !== 401) return showConnect('Maussian isn’t running on this computer. Start it in a terminal:');
+    if (err.status !== 401 && !HOSTED) return showConnect(NOT_FOUND);
+    // Hosted, a helper that restarted may be on another port: look again, and
+    // keep the ticket, which still works if it's the same helper.
+    if (err.status !== 401) {
+      if (!takeAttempt()) return showConnect(NOT_FOUND);
+      showCard('Connecting', 'Looking for Maussian on this computer\u2026');
+      return findHelper().then(function () { location.reload(); }, function () { showConnect(NOT_FOUND); });
+    }
     if (session) session.removeItem(TICKET_KEY);
     return signInAndReload();
   }
   // The sign-in cap isn't reset here: a helper that accepts the ticket but keeps
   // closing the socket (4401) would otherwise reload forever. It ages out instead.
   if (session) session.setItem(WIN_KEY, String(bound.winId));
+  window.__maussianProcess.platform = String(bound.platform || '');
   // Show the page this window loads (a reloaded pop-out stays a pop-out), and a
   // secondary window's renderer reads ?secondary=1 at load: fix the URL before
   // any renderer script runs.
-  var wantPath = '/renderer/' + (bound.page || 'index.html');
+  var wantPath = BASE + 'renderer/' + (bound.page || 'index.html');
   if (location.pathname !== wantPath || (bound.query || '') !== location.search) {
     location.replace(wantPath + (bound.query || ''));
     window.__maussianRequire = function () { throw new Error('Reloading'); };
@@ -322,7 +393,8 @@
   }
 
   function connect() {
-    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/__ws');
+    ws = new WebSocket(HOSTED ? 'ws://127.0.0.1:' + port + '/__ws'
+      : (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/__ws');
     ws.onopen = function () {
       // resume: this page kept its terminals through a dropped connection, so
       // the helper resets and repaints them with what they missed.
@@ -401,7 +473,7 @@
   // blockers allow it; if one doesn't, offer a button, which always works.
   function openWindow(w) {
     if (typeof w.path !== 'string' || w.path.indexOf('/renderer/') !== 0 || !Number.isInteger(w.winId)) return;
-    var url = w.path + '#win=' + w.winId;
+    var url = BASE + w.path.slice(1) + '#win=' + w.winId;
     if (window.open(url, '_blank')) return;
     trySend({ t: 'open-blocked', winId: w.winId });
     var box = el('div', 'position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;gap:12px;align-items:center;background:#1d1d1b;color:#fff;padding:10px 14px;border-radius:8px;font:13px system-ui,sans-serif');

@@ -20,6 +20,8 @@ npm run web -- --no-open    # print the link instead
 npm run web -- --status     # running or not, and the paired browsers
 npm run web -- --unpair <id> # forget one browser (an id or prefix from --status)
 npm run web -- --unpair-all # forget every paired browser, open tabs included
+npm run web -- --hosted     # open the hosted UI (app.maussian.ai/desktop/) instead
+npm run build:web-ui        # build the hosted UI into dist-web/
 npm run test:web            # integration test: a real helper, every way in refused
 ```
 
@@ -95,7 +97,8 @@ that can reach it. Current checks (in `web/guards.js` and
 | --- | --- |
 | Listens on 127.0.0.1 only | not reachable from the network |
 | `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding) | HTTP 403, WebSocket refused at upgrade |
-| `Origin` must be the helper's own origin | WebSocket refused at upgrade, POST 401 |
+| `Origin` must be the helper's own origin or the hosted UI's (`https://app.maussian.ai`, or the one `MAUSSIAN_WEB_UI` names) | WebSocket refused at upgrade, POST 401 |
+| CORS and Chrome's local network preflight answered for the hosted origin only | 403 on the preflight, no `Access-Control-Allow-Origin` |
 | A session ticket on `/__bind`, `/__sync` and the socket's first message, within 2 s | HTTP 401, close 4401 |
 | Pairing code: one-time, 5 minutes, stored hashed | 401 |
 | Sign-in: a fresh challenge (single use, 1 minute) signed by the paired key | 401 |
@@ -130,11 +133,33 @@ running helper closes their tabs within 2 seconds. The helper prints its link
 only with `--no-open`. Stop the helper with Ctrl-C or SIGTERM; it saves
 sessions first.
 
-Still to do before anyone else runs it:
+**The hosted UI.** `scripts/build-web-ui.js` builds the same pages, with the
+same bridge and preload (`web/pages.js` injects them for both), as static files
+for `app.maussian.ai/desktop/`. `.github/workflows/web-ui.yml` deploys them from
+main only, to an S3 bucket behind CloudFront (klaussy-cloud
+`infra/app/desktop_ui.tf`). The page's own origin isn't the helper's, so:
 
-- When the UI moves to app.maussian.ai: allow that origin, answer Chrome's local
-  network access preflight for it only, deploy the UI from CI with a strict CSP
-  and SRI and no third-party script.
+- the bridge's script tag carries `data-hosted="1"`, and the bridge then sends
+  every request and the socket to `127.0.0.1:<port>`;
+- the port comes from the link (`--hosted` prints
+  `…/renderer/index.html#pair=<code>&port=<port>`), else the tab's
+  sessionStorage, else a probe of `/__hello` on each port the helper may take.
+  That first request is the one Chrome asks local network access for;
+- the pages' CSP gets `connect-src http://127.0.0.1:* ws://127.0.0.1:*`, every
+  `<script src>` and stylesheet tag in a page an integrity hash (what Monaco's
+  loader pulls in at run time has none), and CloudFront adds
+  `frame-ancestors 'none'`, HSTS and the rest. No third-party script;
+- a browser pairs once per origin: its key in IndexedDB belongs to
+  app.maussian.ai, separate from one paired with the helper's own page.
+
+It's on its own origin, not the account app's (app.klaussy.com today), so a
+bug in the account pages can't reach a paired key. Safari blocks an https page
+from reaching 127.0.0.1; there, use the helper's own link.
+
+Still to do:
+
+- Drop `'unsafe-inline'` and `'unsafe-eval'` from the pages' script-src (inline
+  handlers in the renderer, Monaco's loader).
 
 ## Handler review
 
