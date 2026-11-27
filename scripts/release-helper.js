@@ -12,9 +12,13 @@
 // web/helper-release.json. Commit that file; once main deploys the hosted UI,
 // desktop.maussian.ai/desktop/install.sh installs these archives.
 //
-// An archive already on the release isn't replaced: a deployed installer may
-// hold its checksum. --replace does it anyway (then deploy the new checksums
-// promptly); a new version is the better fix.
+// The release repo only holds releases, so its tag sits on its own branch; the
+// release notes link the maussian-desktop commit the archives were built from.
+//
+// An archive already on the release with the same bytes is skipped, so a run
+// cut short can be run again. One with different bytes isn't replaced: a
+// deployed installer may hold its checksum. --replace does it anyway (then
+// deploy the new checksums promptly); a new version is the better fix.
 
 const fs = require('fs');
 const path = require('path');
@@ -53,23 +57,58 @@ function gh(args, opts = {}) {
   return execFileSync('gh', args, { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', ...opts });
 }
 
-// The release's asset names, or null when there's no such release. Any other
-// failure (network, auth, a wrong repo) is thrown, not taken for "missing".
+// The release's assets as { name: sha256 hex }, or null when there's no such
+// release. Any other failure (network, auth, a wrong repo) is thrown, not
+// taken for "missing".
 function releaseAssets(repo, tag, run = gh) {
+  let release;
   try {
-    return JSON.parse(run(['release', 'view', tag, '--repo', repo, '--json', 'assets'])).assets.map((a) => a.name);
+    release = JSON.parse(run(['api', `repos/${repo}/releases/tags/${tag}`]));
   } catch (err) {
-    if (/release not found/i.test(String(err.stderr || err.message))) return null;
+    if (/HTTP 404/.test(String(err.stderr || err.message))) return null;
     throw new Error(`couldn't read ${repo} ${tag}: ${String(err.stderr || err.message).trim()}`);
   }
+  return Object.fromEntries(release.assets.map((a) => [a.name, String(a.digest || '').replace(/^sha256:/, '')]));
 }
 
-// The release is tagged at HEAD, so HEAD must be on GitHub already.
+// Which archives to upload: those not there yet. Ones there with the same bytes
+// are skipped; ones with other bytes are refused unless replace.
+function planUploads(archives, assets, replace) {
+  const upload = [];
+  const differ = [];
+  for (const [platform, { file, sum }] of Object.entries(archives)) {
+    const there = assets[path.basename(file)];
+    if (there === sum) continue;
+    if (there !== undefined) differ.push(platform);
+    upload.push(platform);
+  }
+  if (differ.length && !replace) {
+    throw new Error(`the release already has different archives for ${differ.join(', ')}; a deployed installer may `
+      + 'hold their checksums. Bump the version, or pass --replace and deploy the new checksums right away');
+  }
+  return upload;
+}
+
+// The source repo's web address, from origin (https or ssh).
+function sourceUrl(remote) {
+  const m = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(remote.trim());
+  if (!m) throw new Error(`origin isn't a GitHub repo: ${remote.trim()}`);
+  return `https://github.com/${m[1]}`;
+}
+
+function createArgs({ repo, tag, version, source, head }) {
+  return ['release', 'create', tag, '--repo', repo, '--prerelease', '--title', `Maussian helper ${version}`,
+    '--notes', `The local helper for using Maussian in a browser, built from ${source}/commit/${head}.\n\n`
+      + 'Install it with: `curl -fsSL https://desktop.maussian.ai/desktop/install.sh | sh`'];
+}
+
+// The release notes name the commit the archives were built from, so it must be
+// on GitHub. (The release repo is a different one; its tag sits on its own branch.)
 function pushedHead() {
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
   execFileSync('git', ['fetch', '-q', 'origin'], { cwd: ROOT });
   const remote = execFileSync('git', ['branch', '-r', '--contains', head], { cwd: ROOT, encoding: 'utf8' }).trim();
-  if (!remote) throw new Error(`HEAD (${head.slice(0, 7)}) isn't pushed; push it, so the release tags code that's on GitHub`);
+  if (!remote) throw new Error(`HEAD (${head.slice(0, 7)}) isn't pushed; push it, so the release notes link code that's on GitHub`);
   return head;
 }
 
@@ -98,23 +137,24 @@ function main(argv) {
   // Checked before anything is uploaded.
   const next = validateRelease(nextManifest(current, version, url, sums));
 
-  const assets = releaseAssets(repo, tag);
+  let assets = releaseAssets(repo, tag);
   if (assets === null) {
     const head = pushedHead();
-    console.log(`[release:helper] creating ${tag} on ${repo} (prerelease) at ${head.slice(0, 7)}`);
-    gh(['release', 'create', tag, '--repo', repo, '--target', head, '--prerelease', '--title', `Maussian helper ${version}`,
-      '--notes', 'The local helper for using Maussian in a browser. Install it with: curl -fsSL https://desktop.maussian.ai/desktop/install.sh | sh'],
-    { stdio: 'inherit' });
-  } else {
-    const there = platforms.filter((p) => assets.includes(path.basename(archives[p].file)));
-    if (there.length && !replace) {
-      throw new Error(`${tag} already has ${there.join(', ')}; a deployed installer may hold those checksums. `
-        + 'Bump the version, or pass --replace and deploy the new checksums right away');
-    }
+    const source = sourceUrl(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: ROOT, encoding: 'utf8' }));
+    console.log(`[release:helper] creating ${tag} on ${repo} (prerelease), built from ${head.slice(0, 7)}`);
+    gh(createArgs({ repo, tag, version, source, head }), { stdio: 'inherit' });
+    assets = {};
   }
-  const files = platforms.flatMap((p) => [archives[p].file, `${archives[p].file}.sha256`]);
-  console.log(`[release:helper] uploading ${platforms.join(', ')} to ${repo} ${tag}`);
-  gh(['release', 'upload', tag, ...files, '--repo', repo, ...(replace ? ['--clobber'] : [])], { stdio: 'inherit' });
+  const upload = planUploads(archives, assets, replace);
+  const skipped = platforms.filter((p) => !upload.includes(p));
+  if (skipped.length) console.log(`[release:helper] already there, same bytes: ${skipped.join(', ')}`);
+  if (upload.length) {
+    const files = upload.flatMap((p) => [archives[p].file, `${archives[p].file}.sha256`]);
+    console.log(`[release:helper] uploading ${upload.join(', ')} to ${repo} ${tag}`);
+    // --clobber also covers a .sha256 left by an upload cut short; the archives
+    // themselves were checked above.
+    gh(['release', 'upload', tag, ...files, '--repo', repo, '--clobber'], { stdio: 'inherit' });
+  }
   fs.writeFileSync(MANIFEST, JSON.stringify(next, null, 2) + '\n');
 
   const missing = PLATFORMS.filter((p) => !next.sha256[p]);
@@ -131,4 +171,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { findArchives, nextManifest, releaseAssets };
+module.exports = { findArchives, nextManifest, releaseAssets, planUploads, sourceUrl, createArgs };

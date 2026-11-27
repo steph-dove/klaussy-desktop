@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync, execFileSync } = require('child_process');
 const { renderInstaller, readRelease } = require('../../scripts/helper-release');
-const { findArchives, nextManifest, releaseAssets } = require('../../scripts/release-helper');
+const { findArchives, nextManifest, releaseAssets, planUploads, sourceUrl, createArgs } = require('../../scripts/release-helper');
 
 const ROOT = path.join(__dirname, '..', '..');
 const TEMPLATE = fs.readFileSync(path.join(ROOT, 'web', 'install.sh'), 'utf8');
@@ -63,11 +63,36 @@ test('the release script refuses an archive that doesn’t match its .sha256', (
   assert.throws(() => findArchives(dir, '1.0.0'), /doesn't match its \.sha256/);
 });
 
-test('only "release not found" counts as no release; other gh failures stop the release', () => {
+test('only a 404 counts as no release; other gh failures stop the release', () => {
   const failing = (stderr) => () => { throw Object.assign(new Error('Command failed'), { stderr }); };
-  assert.strictEqual(releaseAssets('o/r', 't', failing('release not found\n')), null);
+  assert.strictEqual(releaseAssets('o/r', 't', failing('gh: Not Found (HTTP 404)\n')), null);
   assert.throws(() => releaseAssets('o/r', 't', failing('HTTP 401: Bad credentials\n')), /couldn't read o\/r t: HTTP 401/);
-  assert.deepStrictEqual(releaseAssets('o/r', 't', () => JSON.stringify({ assets: [{ name: 'a.tar.gz' }] })), ['a.tar.gz']);
+  const listed = JSON.stringify({ assets: [{ name: 'a.tar.gz', digest: `sha256:${'a'.repeat(64)}` }] });
+  assert.deepStrictEqual(releaseAssets('o/r', 't', () => listed), { 'a.tar.gz': 'a'.repeat(64) });
+});
+
+test('a rerun uploads what’s missing, skips what’s the same and refuses what differs', () => {
+  const a = 'a'.repeat(64);
+  const b = 'b'.repeat(64);
+  const archives = {
+    'linux-x64': { file: '/d/maussian-helper-1.0.0-linux-x64.tar.gz', sum: a },
+    'darwin-arm64': { file: '/d/maussian-helper-1.0.0-darwin-arm64.tar.gz', sum: b },
+  };
+  assert.deepStrictEqual(planUploads(archives, {}, false), ['linux-x64', 'darwin-arm64']);
+  assert.deepStrictEqual(planUploads(archives, { 'maussian-helper-1.0.0-linux-x64.tar.gz': a }, false), ['darwin-arm64']);
+  const changed = { 'maussian-helper-1.0.0-linux-x64.tar.gz': b };
+  assert.throws(() => planUploads(archives, changed, false), /already has different archives for linux-x64/);
+  assert.deepStrictEqual(planUploads(archives, changed, true), ['linux-x64', 'darwin-arm64']);
+});
+
+test('the release is created as a prerelease whose notes link the source commit', () => {
+  assert.strictEqual(sourceUrl('https://github.com/Maussian/maussian-desktop.git\n'), 'https://github.com/Maussian/maussian-desktop');
+  assert.strictEqual(sourceUrl('git@github.com:Maussian/maussian-desktop.git'), 'https://github.com/Maussian/maussian-desktop');
+  assert.throws(() => sourceUrl('https://example.com/x.git'), /isn't a GitHub repo/);
+  const args = createArgs({ repo: 'o/r', tag: 'helper-v1.0.0', version: '1.0.0', source: 'https://github.com/M/d', head: 'abc123' });
+  assert.deepStrictEqual(args.slice(0, 6), ['release', 'create', 'helper-v1.0.0', '--repo', 'o/r', '--prerelease']);
+  assert.ok(!args.includes('--target'), 'a source commit is no tag target in the release repo');
+  assert.match(args[args.indexOf('--notes') + 1], /built from https:\/\/github\.com\/M\/d\/commit\/abc123\./);
 });
 
 // ---- the installer ----------------------------------------------------------------
