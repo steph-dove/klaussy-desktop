@@ -379,3 +379,42 @@ test('--stop stops the running helper, and says so when there is none', async ()
   await exited;
   assert.match((await run(['--stop'])).out, /isn’t running/);
 });
+
+// These write the lock themselves, so they run after the helper has stopped.
+test('--stop leaves alone a live process that isn’t a helper, and clears the lock naming it', async () => {
+  const other = spawn('sleep', ['30']);
+  try {
+    const { LOCK_FILE } = require('../../main/util/instance-lock');
+    const lock = path.join(userData, LOCK_FILE);
+    fs.writeFileSync(lock, JSON.stringify({ kind: 'web', pid: other.pid, port: 1 }));
+    const { code, out } = await run(['--stop']);
+    assert.equal(code, 0, out);
+    assert.match(out, /isn’t running/);
+    assert.equal(other.exitCode, null);
+    assert.equal(other.signalCode, null);
+    assert.ok(!fs.existsSync(lock));
+  } finally {
+    other.kill();
+  }
+});
+
+test('--stop with no ps to check by stops the live pid, as before the check', async () => {
+  const other = spawn('sleep', ['30']);
+  const exited = new Promise((r) => other.once('exit', (code, signal) => r(signal)));
+  try {
+    const { LOCK_FILE } = require('../../main/util/instance-lock');
+    fs.writeFileSync(path.join(userData, LOCK_FILE), JSON.stringify({ kind: 'web', pid: other.pid, port: 1 }));
+    const out = await new Promise((resolve) => {
+      const p = spawn(process.execPath, [START, '--stop'], { env: { ...env, PATH: '/nonexistent' }, cwd: ROOT });
+      let text = '';
+      p.stdout.on('data', (d) => { text += d; });
+      p.stderr.on('data', (d) => { text += d; });
+      p.on('exit', (code) => resolve({ code, text }));
+    });
+    assert.equal(out.code, 0, out.text);
+    assert.match(out.text, /Stopped Maussian/);
+    assert.equal(await exited, 'SIGTERM');
+  } finally {
+    other.kill();
+  }
+});

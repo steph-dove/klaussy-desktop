@@ -214,12 +214,18 @@ if (args.has('--stop')) {
   }
   // The lock only says the pid is alive; a crash and a reused pid would make
   // that someone else's process, so check it's still a helper before signalling.
-  let command = '';
+  // ps exits 1 for a pid that's gone; any other failure (no ps at all) leaves
+  // it unknown, and then the live pid is stopped as before.
+  let command = null;
   try {
     command = require('child_process').execFileSync('ps', ['-p', String(holder.pid), '-o', 'command='], { encoding: 'utf8' });
-  } catch { /* gone, or no ps */ }
-  if (!/web[\\/]helper\.js/.test(command)) {
-    instanceLock.discard(USER_DATA);
+  } catch (err) {
+    if (err.status === 1) command = '';
+  }
+  if (command !== null && !/web[\\/]helper\.js/.test(command)) {
+    // Only the lock that named this pid: a helper starting meanwhile keeps its own.
+    const now = instanceLock.readLock(USER_DATA);
+    if (now && now.pid === holder.pid) instanceLock.discard(USER_DATA);
     console.log('\nMaussian isn’t running (its lock was left by a process that has ended).\n');
     process.exit(0);
   }

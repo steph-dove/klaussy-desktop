@@ -19,7 +19,9 @@ NODE="$ROOT/node/bin/node"
 HELPER="$ROOT/app/web/helper.js"
 export MAUSSIAN_LAUNCHER=1
 
-if [ "$(uname -s)" = Darwin ]; then
+# MAUSSIAN_TEST_OS lets test/util/launcher.test.js write the other platform's files.
+OS=${MAUSSIAN_TEST_OS:-$(uname -s)}
+if [ "$OS" = Darwin ]; then
   LOG_DIR="$HOME/Library/Logs/Maussian"
   AGENT="$HOME/Library/LaunchAgents/ai.maussian.helper.plist"
 else
@@ -30,9 +32,12 @@ LOG="$LOG_DIR/helper.log"
 
 helper() { "$NODE" "$HELPER" --installed --hosted "$@"; }
 
+# A path as one systemd argument: systemd expands % and $ itself.
+unit_path() { printf '"%s"' "$1" | sed -e 's/%/%%/g' -e 's/\$/$$/g'; }
+
 autostart_on() {
   mkdir -p "$(dirname "$AGENT")" "$LOG_DIR"
-  if [ "$(uname -s)" = Darwin ]; then
+  if [ "$OS" = Darwin ]; then
     cat > "$AGENT" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -45,17 +50,23 @@ autostart_on() {
 </dict></plist>
 EOF
     launchctl bootout "gui/$(id -u)" "$AGENT" 2>/dev/null || true
-    # No GUI session (over ssh, say): it still starts at the next login.
-    launchctl bootstrap "gui/$(id -u)" "$AGENT" 2>/dev/null || true
+    # With no GUI session (over ssh, say) there's nothing to load it into now;
+    # it starts at the next login. Any other failure is real.
+    if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+      if ! launchctl bootstrap "gui/$(id -u)" "$AGENT"; then
+        echo "Couldn't register Maussian to start at login (launchctl bootstrap failed)." >&2
+        exit 1
+      fi
+    fi
   else
+    # Output goes through sh, not StandardOutput=append:, which needs systemd 240
+    # (RHEL 8 has 239). systemd expands $ itself, so the shell's own are $$.
     cat > "$AGENT" <<EOF
 [Unit]
 Description=Maussian local helper
 
 [Service]
-ExecStart=$ROOT/bin/maussian run --background
-StandardOutput=append:$LOG
-StandardError=append:$LOG
+ExecStart=/bin/sh -c 'exec "\$\$0" run --background >>"\$\$1" 2>&1' $(unit_path "$ROOT/bin/maussian") $(unit_path "$LOG")
 # Not restarted: it exits on purpose while the desktop app has the settings open.
 Restart=no
 
@@ -69,7 +80,7 @@ EOF
 }
 
 autostart_off() {
-  if [ "$(uname -s)" = Darwin ]; then
+  if [ "$OS" = Darwin ]; then
     launchctl bootout "gui/$(id -u)" "$AGENT" 2>/dev/null || true
   elif command -v systemctl >/dev/null 2>&1; then
     systemctl --user disable maussian.service >/dev/null 2>&1 || true
@@ -147,8 +158,13 @@ case $cmd in
     autostart_off >/dev/null
     link="$HOME/.local/bin/maussian"
     if [ -L "$link" ]; then rm -f "$link"; fi
-    rm -rf "$ROOT"
+    # sh keeps this script open, so it runs to the end after its own folder goes.
+    if ! rm -rf "$ROOT"; then
+      echo "Couldn't remove $ROOT." >&2
+      exit 1
+    fi
     echo "Removed Maussian. Your projects and settings are still there; the desktop app uses them too."
+    exit 0
     ;;
   version) cat "$ROOT/VERSION" ;;
   help|-h|--help) usage ;;

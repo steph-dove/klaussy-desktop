@@ -10,20 +10,27 @@
 // Platforms: darwin-arm64, darwin-x64, linux-x64, linux-arm64. node-pty ships
 // prebuilt binaries for macOS; Linux has none, so it's compiled in Docker on
 // AlmaLinux 8 (glibc 2.28, the oldest the official Node runs on), with the
-// Node being shipped, and refused if it needs a newer glibc.
+// Node being shipped, and refused if it needs a newer glibc or libstdc++.
 // Writes <out>/maussian-helper-<version>-<platform>.tar.gz and a .sha256 beside it.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
 const https = require('https');
 const { execFileSync } = require('child_process');
+const { pipeline } = require('stream/promises');
 
 const ROOT = path.join(__dirname, '..');
 const NODE_VERSION = '24.16.0';
 const GLIBC_FLOOR = '2.28';
-const LINUX_BUILD_IMAGE = 'almalinux:8';
+const LINUX_BUILD_IMAGE = 'almalinux:8.10';
+// What AlmaLinux 8's own libstdc++ (gcc 8) provides; a pty.node needing more
+// fails on RHEL 8 and Ubuntu 18.04 even with the right glibc.
+const GLIBCXX_FLOOR = '3.4.25';
+const CXXABI_FLOOR = '1.3.11';
+const DOWNLOAD_IDLE_MS = 30000;
 const PLATFORMS = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64'];
 
 // The main process and the helper; nothing the hosted UI serves.
@@ -50,43 +57,78 @@ function sha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-// Lands at dest only once complete; a dropped connection rejects and leaves no file.
-function download(url, dest) {
+// The response for url, following redirects; a connection idle for idleMs,
+// while connecting or mid-body, fails it. http: is only for the tests.
+function get(url, { redirects = 5, idleMs = DOWNLOAD_IDLE_MS } = {}) {
   return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
+    const client = url.startsWith('http:') ? http : https;
+    const req = client.get(url, { timeout: idleMs }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        return download(res.headers.location, dest).then(resolve, reject);
+        if (!redirects) return reject(new Error(`${url}: too many redirects`));
+        return get(new URL(res.headers.location, url).href, { redirects: redirects - 1, idleMs }).then(resolve, reject);
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error(`${url}: HTTP ${res.statusCode}`)); }
-      const tmp = `${dest}.part`;
-      const fail = (err) => { fs.rmSync(tmp, { force: true }); reject(err); };
-      const expected = Number(res.headers['content-length']) || null;
-      res.on('error', fail).on('aborted', () => fail(new Error(`${url}: connection dropped`)));
-      res.pipe(fs.createWriteStream(tmp)).on('error', fail).on('finish', () => {
-        if (expected != null && fs.statSync(tmp).size !== expected) return fail(new Error(`${url}: incomplete download`));
-        fs.renameSync(tmp, dest);
-        resolve(dest);
-      });
-    }).on('error', reject);
+      resolve(res);
+    });
+    req.on('timeout', () => { req.timedOut = true; req.destroy(new Error(`${url}: timed out`)); });
+    req.on('error', reject);
   });
 }
 
+// Lands at dest only once complete; anything else rejects and leaves no file.
+async function download(url, dest, opts) {
+  const res = await get(url, opts);
+  const tmp = `${dest}.part`;
+  try {
+    await pipeline(res, fs.createWriteStream(tmp));
+    const expected = Number(res.headers['content-length']);
+    if (!res.complete || (expected && fs.statSync(tmp).size !== expected)) throw new Error(`${url}: incomplete download`);
+    fs.renameSync(tmp, dest);
+    return dest;
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    // Mid-body, the response only reports "aborted"; say why.
+    throw res.req && res.req.timedOut ? new Error(`${url}: timed out`) : err;
+  }
+}
+
 // The official runtime, checked against nodejs.org's SHASUMS256.txt.
+// The SHA-256 a SHASUMS256.txt gives for file, or null.
+function listedSum(text, file) {
+  for (const line of text.split(/\r?\n/)) {
+    const [sum, name] = line.trim().split(/\s+/);
+    if (name === file && /^[0-9a-f]{64}$/.test(sum)) return sum;
+  }
+  return null;
+}
+
+// Shell for the Linux build container: `floor <symbol prefix> <oldest allowed>
+// <what>` fails if pty.node needs a newer version. objdump failing fails it too.
+const FLOOR_SH = [
+  'objdump -T node_modules/node-pty/build/Release/pty.node > /tmp/pty-symbols',
+  'floor() {',
+  '  need=$(grep -o "$1[0-9][0-9.]*" /tmp/pty-symbols | sed "s/^$1//" | sort -uV | tail -1)',
+  '  [ -z "$need" ] && return 0',
+  `  [ "$(printf '%s\\n%s\\n' "$need" "$2" | sort -V | tail -1)" = "$2" ] && return 0`,
+  '  echo "pty.node needs $3 $need, newer than $2" >&2; exit 1',
+  '}',
+].join('\n');
+
 async function fetchNode(platform, cacheDir) {
   const name = `node-v${NODE_VERSION}-${platform}.tar.gz`;
   const base = `https://nodejs.org/dist/v${NODE_VERSION}/`;
   fs.mkdirSync(cacheDir, { recursive: true });
   const sums = path.join(cacheDir, `SHASUMS256-${NODE_VERSION}.txt`);
-  const lineIn = () => fs.existsSync(sums) && fs.readFileSync(sums, 'utf8').split('\n').find((l) => l.endsWith(`  ${name}`));
+  const listed = () => (fs.existsSync(sums) ? listedSum(fs.readFileSync(sums, 'utf8'), name) : null);
   // A cached list without this file (cut short, say) is fetched again.
-  if (!lineIn()) await download(base + 'SHASUMS256.txt', sums);
-  const line = lineIn();
-  if (!line) throw new Error(`nodejs.org lists no ${name}`);
+  if (!listed()) await download(base + 'SHASUMS256.txt', sums);
+  const expected = listed();
+  if (!expected) throw new Error(`nodejs.org lists no ${name}`);
   const archive = path.join(cacheDir, name);
-  if (!fs.existsSync(archive) || sha256(archive) !== line.split(' ')[0]) await download(base + name, archive);
-  if (sha256(archive) !== line.split(' ')[0]) throw new Error(`${name} doesn't match nodejs.org's checksum`);
-  return { archive, top: name.replace(/\.tar\.gz$/, ''), sha: line.split(' ')[0] };
+  if (!fs.existsSync(archive) || sha256(archive) !== expected) await download(base + name, archive);
+  if (sha256(archive) !== expected) throw new Error(`${name} doesn't match nodejs.org's checksum`);
+  return { archive, top: name.replace(/\.tar\.gz$/, '') };
 }
 
 function copyApp(appDir) {
@@ -121,6 +163,9 @@ function installDeps(appDir, platform, node) {
 function compileLinuxPty(appDir, cpu, node) {
   const nodeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maussian-node-'));
   try {
+    if (typeof process.getuid !== 'function') {
+      throw new Error('Linux archives are built on macOS or Linux (the tree is handed back by uid)');
+    }
     execFileSync('tar', ['-xzf', node.archive, '-C', nodeDir, '--strip-components=1']);
     const owner = `${process.getuid()}:${process.getgid()}`;
     const script = [
@@ -133,10 +178,10 @@ function compileLinuxPty(appDir, cpu, node) {
       'npm rebuild node-pty || status=$?',
       `chown -R ${owner} /app`,
       'test $status -eq 0',
-      'need=$(objdump -T node_modules/node-pty/build/Release/pty.node | grep -o "GLIBC_[0-9.]*" | sed s/GLIBC_// | sort -uV | tail -1)',
-      `if [ "$(printf '%s\\n%s\\n' "$need" ${GLIBC_FLOOR} | sort -V | tail -1)" != ${GLIBC_FLOOR} ]; then`,
-      `  echo "pty.node needs glibc $need, newer than ${GLIBC_FLOOR}" >&2; exit 1`,
-      'fi',
+      FLOOR_SH,
+      `floor GLIBC_ ${GLIBC_FLOOR} glibc`,
+      `floor GLIBCXX_ ${GLIBCXX_FLOOR} libstdc++`,
+      `floor CXXABI_ ${CXXABI_FLOOR} "the C++ ABI"`,
     ].join('\n');
     execFileSync('docker', ['run', '--rm', '--platform', cpu === 'x64' ? 'linux/amd64' : 'linux/arm64',
       '-v', `${appDir}:/app`, '-v', `${nodeDir}:/node:ro`, '-w', '/app', LINUX_BUILD_IMAGE, 'sh', '-c', script],
@@ -195,4 +240,6 @@ if (require.main === module) {
   });
 }
 
-module.exports = { build, parseArgs, PLATFORMS, NODE_VERSION, WEB_FILES, UI_ONLY };
+module.exports = {
+  build, parseArgs, download, listedSum, FLOOR_SH, PLATFORMS, NODE_VERSION, WEB_FILES, UI_ONLY,
+};

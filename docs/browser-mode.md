@@ -175,13 +175,15 @@ maussian start          # in the background; opens the hosted UI paired
 maussian stop | status | unpair <id> | unpair-all
 maussian autostart on   # LaunchAgent on macOS, systemd user unit on Linux
 maussian uninstall      # projects and settings stay
+maussian version
 ```
 
 It runs `web/helper.js --installed --hosted` under that Node, so it shares the
 installed desktop app's settings folder. node-pty has prebuilt binaries for
-macOS; for Linux the build compiles it in Docker on AlmaLinux 8 (glibc 2.28,
-the oldest the official Node runs on) and refuses a `pty.node` that needs newer. About 42 MB on macOS, 47 MB
-on Linux. Logs go to `~/Library/Logs/Maussian/helper.log` (macOS) or
+macOS. For Linux the build compiles it in Docker on AlmaLinux 8.10 (glibc 2.28,
+the oldest the official Node runs on) and refuses a `pty.node` that needs a
+newer glibc, libstdc++ or C++ ABI. About 42 MB on macOS, 47 MB on Linux. Logs go
+to `~/Library/Logs/Maussian/helper.log` (macOS) or
 `~/.local/state/maussian/helper.log`. At login it runs with `--background`,
 which neither opens a tab nor prints a pairing code.
 
@@ -316,8 +318,9 @@ script's output, the app's settings and the enterprise page. It states:
   update checks; a complete host list for firewall rules.
 - **What Maussian receives:** an exact statement of telemetry and crash
   reporting, or "none" if that's true. Check this against the code first.
-- **How to stop it:** `maussian stop`, `maussian unpair-all`, `maussian autostart
-  off` and `maussian uninstall` (from a checkout, Ctrl-C or `npm run web -- --stop`).
+- **How to stop it:** `maussian stop`, `maussian unpair-all`, `maussian
+  autostart off` and `maussian uninstall` (from a checkout, Ctrl-C or
+  `npm run web -- --stop`).
 
 Make it checkable: a Local activity panel listing processes the helper started
 and paired browsers, the same events in a log file, signed builds with
