@@ -60,6 +60,9 @@ jobs:
           BUCKET: ${{ vars.WEB_UI_BUCKET }}
           DISTRIBUTION: ${{ vars.WEB_UI_DISTRIBUTION_ID }}
         run: |
+          # The pages carry no CSP of their own (web/pages.js); the CDN's header
+          # is it, so every page must get one before pages without a meta tag go up.
+          node scripts/check-hosted-csp.js
           curl -sSf --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er .value > "$AWS_WEB_IDENTITY_TOKEN_FILE"
           # Pages pin each file by integrity hash: files first, then the pages

@@ -148,9 +148,13 @@ main only, to an S3 bucket behind CloudFront (klaussy-cloud
   `…/renderer/index.html#pair=<code>&port=<port>`), else the tab's
   sessionStorage, else a probe of `/__hello` on each port the helper may take.
   That first request is the one Chrome asks local network access for;
-- the pages' CSP gets `connect-src http://127.0.0.1:* ws://127.0.0.1:*`, every
-  `<script src>` and stylesheet tag in a page an integrity hash (what Monaco's
-  loader pulls in at run time has none), and CloudFront adds
+- the CSP is CloudFront's header, with `connect-src 'self' http://127.0.0.1:*
+  ws://127.0.0.1:*`; the build takes the pages' CSP `<meta>` tag out, since
+  with one Chrome fetches the 70-odd scripts one at a time (about 15 s instead
+  of 3), and the deploy refuses to run unless every hosted page gets that header
+  (`scripts/check-hosted-csp.js`). Every
+  `<script src>` and stylesheet tag in a page gets an integrity hash (what
+  Monaco's loader pulls in at run time has none), and CloudFront adds
   `frame-ancestors 'none'`, HSTS and the rest. No third-party script;
 - a browser pairs once per origin: its key in IndexedDB belongs to
   desktop.maussian.ai, separate from one paired with the helper's own page.
@@ -223,8 +227,10 @@ bump the version, or pass `--replace` and deploy the new checksums at once.
 
 Still to do:
 
-- Drop `'unsafe-inline'` and `'unsafe-eval'` from the pages' script-src (inline
-  handlers in the renderer, Monaco's loader).
+- Drop `'unsafe-inline'` and `'unsafe-eval'` from script-src (inline handlers
+  in the renderer, Monaco's loader): for hosted pages that's CloudFront's header
+  (klaussy-cloud `infra/app/desktop_ui.tf`), for the helper's own pages their
+  `<meta>` tag.
 
 ## Handler review
 

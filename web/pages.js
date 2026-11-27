@@ -8,9 +8,15 @@
 // at <base>renderer/<page> in both: / on the helper, /desktop/ when hosted.
 const BRIDGE_TAGS = '<script src="../web/bridge.js"></script><script src="../web/preload.js"></script>';
 
-// The hosted page reaches the helper on 127.0.0.1, which its CSP's
-// connect-src 'self' would refuse.
+// What the hosted page's CSP must add to connect-src to reach the helper. The
+// hosted CSP is an HTTP header, set by the CDN (klaussy-cloud
+// infra/app/desktop_ui.tf), not the pages' <meta> tag: with a CSP <meta> tag,
+// Chrome fetches the page's 70-odd scripts one at a time instead of together,
+// so the page took about 15 s to load over the network rather than 3. The
+// header is the same policy or stricter, and both would be enforced anyway.
 const HELPER_CONNECT = 'http://127.0.0.1:* ws://127.0.0.1:*';
+// Any attribute order or quoting; a CSP value never holds a '>'.
+const CSP_META = /\s*<meta\b[^>]*\bhttp-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>/gi;
 
 function injectBridge(html, { hosted = false } = {}) {
   const BRIDGE = '<script src="../web/bridge.js">';
@@ -18,9 +24,9 @@ function injectBridge(html, { hosted = false } = {}) {
   const tags = hosted ? BRIDGE_TAGS.replace(BRIDGE, '<script src="../web/bridge.js" data-hosted="1">') : BRIDGE_TAGS;
   let out = html.replace('<title>', `${tags}\n  <title>`);
   if (hosted) {
-    const csp = /(<meta http-equiv="Content-Security-Policy" content="[^"]*connect-src 'self')/;
-    if (!csp.test(out)) throw new Error('page has no connect-src \'self\' to extend');
-    out = out.replace(csp, `$1 ${HELPER_CONNECT}`);
+    const stripped = out.replace(CSP_META, '');
+    if (stripped === out) throw new Error('page has no CSP <meta> tag to take out');
+    out = stripped;
   }
   return out;
 }

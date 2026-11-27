@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const { build, VENDOR } = require('../../scripts/build-web-ui');
 const pages = require('../../web/pages');
+const { cspProblems } = require('../../scripts/check-hosted-csp');
 const { PAGES } = require('../../web/window-policy');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -23,7 +24,7 @@ test('the build carries every ../node_modules file a renderer page loads', () =>
   }
 });
 
-test('hosted pages: the marked bridge first, the helper in connect-src, an integrity hash that matches', () => {
+test('hosted pages: the marked bridge first, no CSP <meta> tag (the CDN sends it), an integrity hash that matches', () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maussian-web-ui-'));
   try {
     build(out, { release: RELEASE });
@@ -31,7 +32,8 @@ test('hosted pages: the marked bridge first, the helper in connect-src, an integ
     for (const page of PAGES) {
       const html = fs.readFileSync(path.join(out, 'renderer', page), 'utf8');
       assert.match(html, /<script src="\.\.\/web\/bridge\.js" integrity="sha384-[^"]+" data-hosted="1"><\/script>/, page);
-      assert.match(html, new RegExp(`connect-src 'self' ${pages.HELPER_CONNECT.replace(/[.*]/g, '\\$&')}`), page);
+      // A CSP <meta> tag makes Chrome load the scripts one by one (web/pages.js).
+      assert.ok(!/http-equiv="Content-Security-Policy"/i.test(html), page);
       for (const m of html.matchAll(/(?:src|href)="([^"]+)" integrity="([^"]+)"/g)) {
         const body = fs.readFileSync(path.join(out, 'renderer', m[1]));
         assert.strictEqual(m[2], 'sha384-' + crypto.createHash('sha384').update(body).digest('base64'), `${page}: ${m[1]}`);
@@ -47,4 +49,28 @@ test('the helper’s pages are unmarked and keep connect-src as it is', () => {
   const html = pages.injectBridge(fs.readFileSync(path.join(ROOT, 'renderer', 'index.html'), 'utf8'));
   assert.match(html, /<script src="\.\.\/web\/bridge\.js"><\/script>/);
   assert.ok(!html.includes(pages.HELPER_CONNECT));
+  // No CDN header covers 127.0.0.1, so the helper's pages keep their own CSP.
+  assert.match(html, /<meta http-equiv="Content-Security-Policy"/);
+});
+
+test('the hosted build takes out a CSP meta tag however it is written', () => {
+  for (const tag of [
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'">',
+    "<meta content=\"default-src 'self'\" http-equiv='content-security-policy'>",
+    '<meta http-equiv=Content-Security-Policy content="x">',
+  ]) {
+    const out = pages.injectBridge(`<head>${tag}<title>t</title></head>`, { hosted: true });
+    assert.ok(!/content-security-policy/i.test(out), tag);
+  }
+  assert.throws(() => pages.injectBridge('<head><title>t</title></head>', { hosted: true }), /no CSP <meta> tag/);
+});
+
+test('the CDN header check wants the helper in connect-src and the locked-down directives, in any order', () => {
+  const good = "default-src 'self'; script-src 'self'; connect-src ws://127.0.0.1:* 'self' http://127.0.0.1:*; "
+    + "object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+  assert.deepStrictEqual(cspProblems(good), []);
+  assert.deepStrictEqual(cspProblems(''), ['no Content-Security-Policy header']);
+  assert.deepStrictEqual(cspProblems(good.replace(' ws://127.0.0.1:*', '')), ['connect-src lacks ws://127.0.0.1:*']);
+  assert.deepStrictEqual(cspProblems(good.replace("frame-ancestors 'none'", "frame-ancestors *")), ["frame-ancestors isn't 'none'"]);
+  assert.deepStrictEqual(cspProblems(good.replace("script-src 'self'; ", '')), ['no script-src']);
 });
