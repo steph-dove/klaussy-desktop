@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copyright 2026 Dovatech LLC. SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 // Builds the hosted UI: the renderer pages as web/helper.js serves them, but
-// static, for app.maussian.ai/desktop/ (CI deploys it, .github/workflows/web-ui.yml).
+// static, for desktop.maussian.ai/desktop/ (CI deploys it, .github/workflows/web-ui.yml).
 // The pages talk to the helper on 127.0.0.1 (web/bridge.js, hosted mode).
 //
 //   node scripts/build-web-ui.js [outDir]     default: dist-web

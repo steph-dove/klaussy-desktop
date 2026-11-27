@@ -212,9 +212,12 @@ test('signing in: only the paired key’s signature on a fresh challenge gets a 
   assert.equal((await post('/__sync', { winId, ch: 'get-providers-sync' }, { 'X-Maussian-Ticket': ticket })).status, 200);
 });
 
-// ---- the hosted UI (app.maussian.ai) ----------------------------------------------------
+// ---- the hosted UI (desktop.maussian.ai) ----------------------------------------------------
 
-const HOSTED = 'https://app.maussian.ai';
+// From the helper's own default, so a move of the hosted UI touches one place.
+const { HOSTED_UI } = require('../../web/guards');
+const HOSTED = new URL(HOSTED_UI).origin;
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
 test('the hosted UI gets CORS and the local network preflight; other sites get neither', async () => {
   const pre = await request('OPTIONS', '/__pair', { headers: {
@@ -238,9 +241,16 @@ test('the hosted UI gets CORS and the local network preflight; other sites get n
   assert.equal(evil.headers['access-control-allow-origin'], undefined);
 });
 
+test('the old hosted origin, app.maussian.ai, is refused: it becomes the account app’s host', async () => {
+  const old = 'https://app.maussian.ai';
+  assert.equal((await request('OPTIONS', '/__pair', { headers: { Origin: old, 'Access-Control-Request-Method': 'POST' } })).status, 403);
+  assert.equal((await post('/__pair', { code: 'x'.repeat(43), publicKey: newBrowser().publicKey }, { Origin: old })).status, 401);
+  assert.equal((await socket({ wsOrigin: old })).status, 401);
+});
+
 test('`--hosted` links the hosted UI with the port, and it pairs, signs in and opens the socket', async () => {
   const { out } = await run(['--hosted']);
-  const m = /Open: https:\/\/app\.maussian\.ai\/desktop\/renderer\/index\.html#pair=([A-Za-z0-9_-]{43})&port=(\d+)/.exec(out);
+  const m = new RegExp(`Open: ${escapeRe(HOSTED_UI)}#pair=([A-Za-z0-9_-]{43})&port=(\\d+)`).exec(out);
   assert.ok(m, out);
   assert.equal(Number(m[2]), port);
   const b = newBrowser();

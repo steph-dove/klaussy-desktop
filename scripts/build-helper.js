@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copyright 2026 Dovatech LLC. SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 // Builds the standalone helper: what web/install.sh installs for someone who
-// doesn't have the desktop app. The UI is hosted (app.maussian.ai/desktop/), so
+// doesn't have the desktop app. The UI is hosted (desktop.maussian.ai/desktop/), so
 // this is only the main process, its production dependencies and the official
 // Node runtime, plus the `maussian` launcher (web/launcher/maussian).
 //

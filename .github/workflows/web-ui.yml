@@ -1,7 +1,7 @@
 name: Deploy the hosted UI
 
 # Builds the renderer as the hosted UI (scripts/build-web-ui.js) and puts it at
-# app.maussian.ai/desktop/, where it drives the browser-mode helper on
+# desktop.maussian.ai/desktop/, where it drives the browser-mode helper on
 # 127.0.0.1. Only main deploys: whatever is in that bucket can drive every
 # paired helper, so nothing else may write to it. The bucket, distribution and
 # role come from klaussy-cloud's infra/app/desktop_ui.tf; its outputs go into

@@ -1,7 +1,7 @@
 // Copyright 2026 Dovatech LLC. SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 // How a renderer page becomes a browser page, shared by web/helper.js (which
 // serves it from 127.0.0.1) and scripts/build-web-ui.js (which builds the
-// hosted UI for app.maussian.ai), so the two can't drift apart.
+// hosted UI for desktop.maussian.ai), so the two can't drift apart.
 
 // The bridge and the wrapped preload go ahead of the page's own scripts, which
 // expect window.klaus to exist when they run. Relative, because the pages sit

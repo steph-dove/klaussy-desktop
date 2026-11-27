@@ -6,7 +6,7 @@
 //   npm run web -- --status        is it running, and which browsers are paired
 //   npm run web -- --unpair <id>   forget one browser (an id or a prefix from --status)
 //   npm run web -- --unpair-all    forget every paired browser, open tabs included
-//   npm run web -- --hosted        open the hosted UI (app.maussian.ai) instead
+//   npm run web -- --hosted        open the hosted UI (desktop.maussian.ai) instead
 //   npm run web -- --stop          stop a running helper
 //   npm run web -- --background    start without opening or printing a link (at login)
 // The installed helper (scripts/build-helper.js) runs this under plain Node

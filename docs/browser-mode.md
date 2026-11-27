@@ -20,7 +20,7 @@ npm run web -- --no-open    # print the link instead
 npm run web -- --status     # running or not, and the paired browsers
 npm run web -- --unpair <id> # forget one browser (an id or prefix from --status)
 npm run web -- --unpair-all # forget every paired browser, open tabs included
-npm run web -- --hosted     # open the hosted UI (app.maussian.ai/desktop/) instead
+npm run web -- --hosted     # open the hosted UI (desktop.maussian.ai/desktop/) instead
 npm run web -- --stop       # stop a running helper
 npm run web -- --background # start without opening or printing a link (at login)
 npm run build:web-ui        # build the hosted UI into dist-web/
@@ -100,7 +100,7 @@ that can reach it. Current checks (in `web/guards.js` and
 | --- | --- |
 | Listens on 127.0.0.1 only | not reachable from the network |
 | `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding) | HTTP 403, WebSocket refused at upgrade |
-| `Origin` must be the helper's own origin or the hosted UI's (`https://app.maussian.ai`, or the one `MAUSSIAN_WEB_UI` names) | WebSocket refused at upgrade, POST 401 |
+| `Origin` must be the helper's own origin or the hosted UI's (`https://desktop.maussian.ai`, or the one `MAUSSIAN_WEB_UI` names) | WebSocket refused at upgrade, POST 401 |
 | CORS and Chrome's local network preflight answered for the hosted origin only | 403 on the preflight, no `Access-Control-Allow-Origin` |
 | A session ticket on `/__bind`, `/__sync` and the socket's first message, within 2 s | HTTP 401, close 4401 |
 | Pairing code: one-time, 5 minutes, stored hashed | 401 |
@@ -138,7 +138,7 @@ sessions first.
 
 **The hosted UI.** `scripts/build-web-ui.js` builds the same pages, with the
 same bridge and preload (`web/pages.js` injects them for both), as static files
-for `app.maussian.ai/desktop/`. `.github/workflows/web-ui.yml` deploys them from
+for `desktop.maussian.ai/desktop/`. `.github/workflows/web-ui.yml` deploys them from
 main only, to an S3 bucket behind CloudFront (klaussy-cloud
 `infra/app/desktop_ui.tf`). The page's own origin isn't the helper's, so:
 
@@ -153,10 +153,14 @@ main only, to an S3 bucket behind CloudFront (klaussy-cloud
   loader pulls in at run time has none), and CloudFront adds
   `frame-ancestors 'none'`, HSTS and the rest. No third-party script;
 - a browser pairs once per origin: its key in IndexedDB belongs to
-  app.maussian.ai, separate from one paired with the helper's own page.
+  desktop.maussian.ai, separate from one paired with the helper's own page.
+  A browser paired with the earlier app.maussian.ai/desktop/ pairs again:
+  `npm run web -- --hosted` opens the new address with a code.
 
-It's on its own origin, not the account app's (app.klaussy.com today), so a
-bug in the account pages can't reach a paired key. Safari blocks an https page
+It's on a host of its own, not the account app's (app.klaussy.com today,
+app.maussian.ai after the domain move), so a bug in the account pages can't
+reach a paired key. That's also why the helper no longer accepts
+app.maussian.ai. Safari blocks an https page
 from reaching 127.0.0.1; there, use the helper's own link.
 
 **The standalone helper.** Someone without the desktop app or a checkout gets
@@ -282,19 +286,19 @@ Batch 3 (done):
 
 ## First-run flow (target)
 
-1. The landing page's "Open Maussian" links to app.maussian.ai.
+1. The landing page's "Open Maussian" links to desktop.maussian.ai.
 2. With no helper on 127.0.0.1, the page shows one card, "Connect your
    computer", with a copy button for `curl -fsSL https://maussian.ai/install | sh`
    (`brew` and `npx` behind "other ways") and a link to the trust page.
 3. The install asks one question, "Start Maussian when you log in? (Y/n)", then
-   opens `app.maussian.ai/#pair=<one-time token>`.
+   opens `desktop.maussian.ai/desktop/#pair=<one-time token>`.
 4. The open tab notices the helper and connects by itself.
 5. Chrome asks once to allow local network access; the card said it would.
 6. A setup checklist: git, gh sign-in, each agent CLI, with copy-to-install for
    anything missing. One agent is enough to continue.
 7. Pick a repo in the helper's folder browser and start the first task.
 
-After that, opening app.maussian.ai is the whole step. The desktop app bundles
+After that, opening desktop.maussian.ai is the whole step. The desktop app bundles
 the same helper and registers `maussian://`, so the landing page link opens it
 when installed and falls back to the web otherwise.
 
@@ -348,7 +352,7 @@ config (no autostart, pinned version, allowed agents and hosts).
    test done; the rest of the list above still open).
 4. **Install and returning users:** self-contained helper builds, curl/brew/npx,
    autostart, `maussian` CLI, version handshake, trust page, Safari fallback.
-5. **Launch:** hosted UI at app.maussian.ai, `maussian://` handoff to desktop,
+5. **Launch:** hosted UI at desktop.maussian.ai, `maussian://` handoff to desktop,
    PR review before install, first-run testers.
 
 ## Risks
@@ -357,7 +361,7 @@ config (no autostart, pinned version, allowed agents and hosts).
 | --- | --- |
 | Safari blocks the hosted page from reaching localhost | the helper opens its own localhost URL in Safari |
 | Chrome's local network prompt alarms people | warn first on the connect card; a recovery screen |
-| app.maussian.ai compromised drives every paired helper | CI-only deploys, strict CSP + SRI, helper-side confirmation of destructive actions |
+| desktop.maussian.ai compromised drives every paired helper | CI-only deploys, strict CSP + SRI, helper-side confirmation of destructive actions |
 | Endpoint security flags a new localhost listener | signed binaries, documented port, the trust page, MDM config |
 | Web and desktop drift | one handler set; web e2e in CI |
 | A new Electron API in `main/` that the shim lacks | the helper fails loudly at startup; add it to the shim |

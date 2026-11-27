@@ -26,15 +26,18 @@ test('Origin must be the helper’s own page', () => {
 });
 
 test('the hosted UI’s origin is allowed only when it’s the one named', () => {
-  const hosted = ['https://app.maussian.ai'];
-  assert.strictEqual(guards.originOk('https://app.maussian.ai', 43117, hosted), true);
-  assert.strictEqual(guards.originOk('https://app.maussian.ai', 43117), false);
-  assert.strictEqual(guards.originOk('https://app.maussian.ai.evil.example', 43117, hosted), false);
-  assert.strictEqual(guards.originOk('http://app.maussian.ai', 43117, hosted), false);
+  const origin = new URL(guards.HOSTED_UI).origin;
+  const hosted = [origin];
+  assert.strictEqual(guards.originOk(origin, 43117, hosted), true);
+  assert.strictEqual(guards.originOk(origin, 43117), false);
+  assert.strictEqual(guards.originOk(`${origin}.evil.example`, 43117, hosted), false);
+  assert.strictEqual(guards.originOk(origin.replace('https:', 'http:'), 43117, hosted), false);
+  assert.strictEqual(guards.originOk('https://app.maussian.ai', 43117, hosted), false); // the old host
 });
 
 test('MAUSSIAN_WEB_UI: https anywhere, http only on this machine, no fragment', () => {
-  assert.deepStrictEqual(guards.hostedUi({}), { url: guards.HOSTED_UI, origin: 'https://app.maussian.ai' });
+  assert.deepStrictEqual(guards.hostedUi({}), { url: guards.HOSTED_UI, origin: new URL(guards.HOSTED_UI).origin });
+  assert.strictEqual(new URL(guards.HOSTED_UI).protocol, 'https:');
   assert.strictEqual(guards.hostedUi({ MAUSSIAN_WEB_UI: 'http://localhost:8099/renderer/index.html' }).origin, 'http://localhost:8099');
   assert.throws(() => guards.hostedUi({ MAUSSIAN_WEB_UI: 'http://example.com/renderer/index.html' }));
   assert.throws(() => guards.hostedUi({ MAUSSIAN_WEB_UI: 'https://example.com/#pair=x' }));
@@ -43,14 +46,14 @@ test('MAUSSIAN_WEB_UI: https anywhere, http only on this machine, no fragment', 
 });
 
 test('CORS headers go to the hosted origin only, the network grant only when asked', () => {
-  const hosted = ['https://app.maussian.ai'];
+  const hosted = ['https://desktop.maussian.ai'];
   assert.strictEqual(guards.corsHeaders('https://evil.example', hosted), null);
   assert.strictEqual(guards.corsHeaders(undefined, hosted), null);
-  assert.deepStrictEqual(guards.corsHeaders('https://app.maussian.ai', hosted),
-    { 'Access-Control-Allow-Origin': 'https://app.maussian.ai', Vary: 'Origin' });
-  const pre = guards.corsHeaders('https://app.maussian.ai', hosted, { preflight: true });
+  assert.deepStrictEqual(guards.corsHeaders('https://desktop.maussian.ai', hosted),
+    { 'Access-Control-Allow-Origin': 'https://desktop.maussian.ai', Vary: 'Origin' });
+  const pre = guards.corsHeaders('https://desktop.maussian.ai', hosted, { preflight: true });
   assert.strictEqual(pre['Access-Control-Allow-Private-Network'], undefined);
-  assert.strictEqual(guards.corsHeaders('https://app.maussian.ai', hosted, { preflight: true, privateNetwork: true })['Access-Control-Allow-Private-Network'], 'true');
+  assert.strictEqual(guards.corsHeaders('https://desktop.maussian.ai', hosted, { preflight: true, privateNetwork: true })['Access-Control-Allow-Private-Network'], 'true');
 });
 
 test('only the preload’s sync channel is reachable synchronously', () => {

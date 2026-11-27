@@ -17,7 +17,7 @@ function originOk(origin, port, hosted = []) {
 }
 
 // MAUSSIAN_WEB_UI replaces the hosted UI (staging, or a local server while testing): https, or http on this machine.
-const HOSTED_UI = 'https://app.maussian.ai/desktop/renderer/index.html';
+const HOSTED_UI = 'https://desktop.maussian.ai/desktop/renderer/index.html';
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 function hostedUi(env = process.env) {
   const raw = env.MAUSSIAN_WEB_UI || HOSTED_UI;
