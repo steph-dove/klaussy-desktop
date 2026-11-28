@@ -185,6 +185,7 @@ nodejs.org's checksums, and the `maussian` launcher (`web/launcher/maussian`):
 maussian start          # in the background; opens the hosted UI paired
 maussian stop | status | unpair <id> | unpair-all
 maussian autostart on   # LaunchAgent on macOS, systemd user unit on Linux
+maussian update         # the newest version; restarts it, so running agents stop
 maussian uninstall      # projects and settings stay
 maussian version
 ```
@@ -231,6 +232,33 @@ deploys the hosted UI. A platform with no archive yet gets "no build for
 never points at an installer with nothing in it. An archive already on the
 release isn't replaced, since a deployed installer may hold its checksum;
 bump the version, or pass `--replace` and deploy the new checksums at once.
+
+**Keeping helpers up to date.** The hosted UI updates for everyone on its next
+load; an installed helper doesn't, so the two can be different ages:
+
+- `/__bind` answers with the helper's `version` and `handles`, the IPC channels
+  it registered. The bridge exposes them as `window.__maussianHelper`
+  (`version`, `has(channel)`) for feature checks. Calls always go to the
+  helper, which decides (a channel registered after `/__bind` still works); its
+  "No handler registered" refusal comes back as an error with
+  `code: 'MAUSSIAN_HELPER_OUTDATED'` and a message saying to run
+  `maussian update`. Helpers from before this (0.33.0) send neither field and
+  count as 0.33.0, with `has()` true for anything.
+- Renderer code that calls something newer checks `__maussianHelper.has()` or
+  catches that error and falls back (the Setup Check's install watcher uses the
+  full check every 15 s when there's no quick one).
+- The build writes the newest released helper version into the hosted page
+  (`data-helper-release`, from `web/helper-release.json`). A helper older than
+  that gets a small card: the new version, and `maussian update` to copy.
+- `maussian update` downloads the hosted installer, from desktop.maussian.ai
+  over TLS like the first install (the archive is then checked against the
+  checksum that script carries), and runs it into the same folder: it stops the
+  helper, swaps, keeps autostart as it was, and restarts in the background; the
+  open tab gets a 4401, reloads and binds to the new helper. If the install
+  fails, whatever is in place is started again. It asks first, since running
+  agents stop, and needs `--yes` (or `-y`) without a terminal.
+- So every helper release needs a new version: the card compares versions, and
+  a replaced archive under the same version never reaches anyone who has it.
 
 Still to do:
 

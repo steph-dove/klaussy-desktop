@@ -786,8 +786,15 @@ window.Dialogs = (function () {
   var installWatch = null;
   var QUICK_MS = 4000;
   var FULL_MS = 30000;
+  var FALLBACK_MS = 15000;
+  // A helper older than this page (browser mode) can lack a channel: the bridge
+  // says so up front (window.__maussianHelper), or the call is refused.
+  function isMissingChannel(e) {
+    return !!e && (e.code === 'MAUSSIAN_HELPER_OUTDATED' || /No handler registered/.test(String(e.message || e)));
+  }
   function watchInstall(deps) {
     clearInterval(installWatch);
+    var quickMissing = !!(window.__maussianHelper && !window.__maussianHelper.has('check-dependencies-quick'));
     var started = Date.now();
     var lastFull = Date.now();
     var lastSig = depsSignature(deps);
@@ -802,12 +809,24 @@ window.Dialogs = (function () {
       if (busy) return;
       busy = true;
       try {
-        var quick = JSON.stringify(await window.klaus.gh.checkDependenciesQuick());
-        // The first look runs the full check too, so nothing that landed
-        // before it (a fast install) waits for the 30 s one.
-        var moved = lastQuick === null || quick !== lastQuick;
-        lastQuick = quick;
-        if (!moved && Date.now() - lastFull < FULL_MS) return;
+        var moved;
+        if (quickMissing) {
+          // An older helper without the quick probe: the full check, less often.
+          moved = Date.now() - lastFull >= FALLBACK_MS;
+        } else {
+          var quick = null;
+          try {
+            quick = JSON.stringify(await window.klaus.gh.checkDependenciesQuick());
+          } catch (e) {
+            if (!isMissingChannel(e)) throw e;
+            quickMissing = true;
+          }
+          // The first look runs the full check too, so nothing that landed
+          // before it (a fast install) waits for the 30 s one.
+          moved = quickMissing || lastQuick === null || quick !== lastQuick;
+          lastQuick = quick;
+        }
+        if (!moved && Date.now() - lastFull < (quickMissing ? FALLBACK_MS : FULL_MS)) return;
         lastFull = Date.now();
         var full = await window.klaus.gh.checkDependencies();
         var sig = depsSignature(full);

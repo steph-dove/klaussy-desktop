@@ -31,7 +31,7 @@ test('hosted pages: the marked bridge first, no CSP <meta> tag (the CDN sends it
     assert.match(fs.readFileSync(path.join(out, 'install.sh'), 'utf8'), /\nVERSION='1\.2\.3'\n/);
     for (const page of PAGES) {
       const html = fs.readFileSync(path.join(out, 'renderer', page), 'utf8');
-      assert.match(html, /<script src="\.\.\/web\/bridge\.js" integrity="sha384-[^"]+" data-hosted="1"><\/script>/, page);
+      assert.match(html, /<script src="\.\.\/web\/bridge\.js" integrity="sha384-[^"]+" data-hosted="1" data-helper-release="1\.2\.3"><\/script>/, page);
       // A CSP <meta> tag makes Chrome load the scripts one by one (web/pages.js).
       assert.ok(!/http-equiv="Content-Security-Policy"/i.test(html), page);
       for (const m of html.matchAll(/(?:src|href)="([^"]+)" integrity="([^"]+)"/g)) {

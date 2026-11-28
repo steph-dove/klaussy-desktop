@@ -71,3 +71,56 @@ test('uninstall stops it, removes its own folder and says so', { skip: process.p
   assert.match(r.stdout, /Removed Maussian/);
   assert.ok(!fs.existsSync(root));
 });
+
+test('update runs the hosted installer into this folder, keeps autostart, and restarts without opening a tab', { skip: process.platform === 'win32' }, (t) => {
+  const { root, home, run } = fakeInstall(t);
+  const dir = path.dirname(root);
+  const record = path.join(dir, 'record');
+  // The "hosted installer": writes down what it was told.
+  const installer = path.join(dir, 'install.sh');
+  fs.writeFileSync(installer, `echo "home=$MAUSSIAN_HOME autostart=$MAUSSIAN_AUTOSTART nostart=$MAUSSIAN_NO_START" >> '${record}'\n`);
+  // A node that says it's up, and how it was started.
+  fs.writeFileSync(path.join(root, 'node', 'bin', 'node'), `#!/bin/sh\necho "args=$*" >> '${record}'\necho "Maussian is running on this computer."\n`, { mode: 0o755 });
+  const agent = path.join(home, 'Library', 'LaunchAgents', 'ai.maussian.helper.plist');
+  fs.mkdirSync(path.dirname(agent), { recursive: true });
+  fs.writeFileSync(agent, '');
+  const r = run(['update', '--yes'], { MAUSSIAN_INSTALL_URL: `file://${installer}`, MAUSSIAN_TEST_OS: 'Darwin' });
+  assert.equal(r.status, 0, r.stderr);
+  const lines = fs.readFileSync(record, 'utf8').trim().split('\n');
+  assert.equal(lines[0], `home=${root} autostart=1 nostart=1`);
+  assert.match(lines[1], /args=.*helper\.js --installed --hosted --background$/);
+});
+
+test('update keeps autostart off when it was off, and stops if the installer fails', { skip: process.platform === 'win32' }, (t) => {
+  const { root, run } = fakeInstall(t);
+  const dir = path.dirname(root);
+  const record = path.join(dir, 'record');
+  const installer = path.join(dir, 'install.sh');
+  fs.writeFileSync(installer, `echo "autostart=$MAUSSIAN_AUTOSTART" >> '${record}'\nexit 1\n`);
+  const r = run(['update', '-y'], { MAUSSIAN_INSTALL_URL: `file://${installer}`, MAUSSIAN_TEST_OS: 'Linux' });
+  assert.equal(r.status, 1);
+  assert.equal(fs.readFileSync(record, 'utf8').trim(), 'autostart=0');
+  // What's installed is started again rather than left stopped.
+  assert.match(r.stderr, /The update didn't finish; starting the Maussian that's installed/);
+  assert.match(r.stdout, /Starting Maussian/);
+});
+
+test('update says so when the installer can’t be downloaded, and rejects options it doesn’t know', { skip: process.platform === 'win32' }, (t) => {
+  const { root, run } = fakeInstall(t);
+  let r = run(['update', '--yes'], { MAUSSIAN_INSTALL_URL: `file://${path.dirname(root)}/no-such-installer.sh` });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Couldn't download the installer/);
+  r = run(['update', '--force']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /unknown option --force/);
+});
+
+test('update without a terminal to ask in, and without --yes, changes nothing', { skip: process.platform === 'win32' }, (t) => {
+  const { root, home } = fakeInstall(t);
+  // detached: a new session, so there's no /dev/tty to ask in.
+  const r = spawnSync('sh', [path.join(root, 'bin', 'maussian'), 'update'], {
+    encoding: 'utf8', detached: true, env: { ...process.env, HOME: home, MAUSSIAN_INSTALL_URL: 'file:///nonexistent' },
+  });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /Run it with --yes to go ahead/);
+});

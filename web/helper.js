@@ -60,6 +60,17 @@ const electron = require('./electron-shim');
 const { WebSocketServer } = require('ws');
 
 const ROOT = path.join(__dirname, '..');
+// What this helper is, for the page (/__bind): its version, so the hosted UI
+// can say when a newer one is out, and the channels it handles, so a page
+// newer than the helper fails a call it can't make at once and plainly.
+const HELPER_VERSION = require(path.join(ROOT, 'package.json')).version;
+// The channel list, rebuilt only when a handler is added or removed.
+let handledCache = { size: -1, list: [] };
+function handledChannels() {
+  const handlers = electron.__web.handlers;
+  if (handlers.size !== handledCache.size) handledCache = { size: handlers.size, list: [...handlers.keys()] };
+  return handledCache.list;
+}
 const BASE_PORT = Number(process.env.MAUSSIAN_PORT) || 43117;
 const PORT_TRIES = 10;
 const HELLO_TIMEOUT_MS = 2000;
@@ -631,6 +642,7 @@ async function handlePost(req, res, url) {
     if (!win.webContents._socket) scheduleClose(win, BIND_RESERVE_MS + policy.GRACE_MS.closingWindow);
     return send(res, 200, encode({
       winId: win.id, page: pageOf(win), query: queryOf(win), platform: process.platform, home: HOME,
+      version: HELPER_VERSION, handles: handledChannels(),
     }), 'application/json');
   }
 

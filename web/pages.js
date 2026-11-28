@@ -22,10 +22,14 @@ const HELPER_CONNECT = 'http://127.0.0.1:* ws://127.0.0.1:*';
 // Any attribute order or quoting; a CSP value never holds a '>'.
 const CSP_META = /\s*<meta\b[^>]*\bhttp-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>/gi;
 
-function injectBridge(html, { hosted = false } = {}) {
+// helperRelease: the newest helper version released (hosted only), so the
+// page can tell an older helper there's an update.
+function injectBridge(html, { hosted = false, helperRelease = '' } = {}) {
   const BRIDGE = '<script src="../web/bridge.js">';
   if (!BRIDGE_TAGS.includes(BRIDGE)) throw new Error('BRIDGE_TAGS has no bridge tag to mark');
-  const tags = hosted ? BRIDGE_TAGS.replace(BRIDGE, '<script src="../web/bridge.js" data-hosted="1">') : BRIDGE_TAGS;
+  if (helperRelease && !/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(helperRelease)) throw new Error(`bad helper release ${helperRelease}`);
+  const marks = hosted ? ` data-hosted="1"${helperRelease ? ` data-helper-release="${helperRelease}"` : ''}` : '';
+  const tags = BRIDGE_TAGS.replace(BRIDGE, `<script src="../web/bridge.js"${marks}>`);
   // The loading screen goes first and counts every script tag on the page,
   // its own and the bridge's included, for its progress bar.
   const LOADING = '<script src="../web/loading.js" data-scripts="0"></script>';

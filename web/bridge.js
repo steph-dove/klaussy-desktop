@@ -66,6 +66,12 @@
   // The installer scripts/build-web-ui.js deploys beside the hosted UI. Fixed, not
   // from location: the helper it installs only accepts that host (web/guards.js).
   var INSTALL = 'curl -fsSL https://desktop.maussian.ai/desktop/install.sh | sh';
+  // The last helper version that didn't say its version.
+  var PRE_HANDSHAKE = '0.33.0';
+  var OUTDATED = 'Maussian on this computer is older than this page. Update it with: maussian update';
+  // The newest helper released, written into the hosted page by the build
+  // (scripts/build-web-ui.js, from web/helper-release.json).
+  var HELPER_RELEASE = (document.currentScript && document.currentScript.getAttribute('data-helper-release')) || '';
   // Hosted, a missing helper gets the install steps instead (showHostedConnect).
   var NOT_FOUND = 'Maussian isn’t running on this computer. Run this in a terminal, in your maussian-desktop folder:';
   // preload.js reads process.platform; the real value arrives with the bind.
@@ -532,6 +538,74 @@
   // closing the socket (4401) would otherwise reload forever. It ages out instead.
   if (session) session.setItem(WIN_KEY, String(bound.winId));
   window.__maussianProcess.platform = String(bound.platform || '');
+  // The helper we're talking to (helper.js /__bind), for feature checks
+  // (has) and the update card. Helpers from before the handshake send neither
+  // field: they're 0.33.0, and has() is true for anything.
+  var helperHandles = Array.isArray(bound.handles) ? bound.handles : null;
+  var HELPER = {
+    version: typeof bound.version === 'string' ? bound.version : PRE_HANDSHAKE,
+    // Whether a channel can be invoked; true when the helper didn't say.
+    has: function (ch) { return !helperHandles || helperHandles.indexOf(ch) !== -1; },
+  };
+  window.__maussianHelper = HELPER;
+
+  // An invoke the helper refused. "No handler registered" means the page is
+  // newer than the helper: that gets a plain message and a code to check for.
+  // (Calls always go to the helper; its own answer decides, so a channel
+  // registered after /__bind still works.)
+  function invokeError(ch, error) {
+    var text = String(error || '');
+    if (/No handler registered for/.test(text)) {
+      return Object.assign(new Error("Error invoking remote method '" + ch + "': " + OUTDATED), { code: 'MAUSSIAN_HELPER_OUTDATED' });
+    }
+    return new Error("Error invoking remote method '" + ch + "': Error: " + text);
+  }
+
+  // x.y.z, compared by number; anything after a '-' is ignored.
+  // x.y.z by number; a prerelease (x.y.z-rc1) comes before its release, and
+  // two prereleases compare as text. Anything unparseable is never "below".
+  function versionBelow(a, b) {
+    var re = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/;
+    var ma = re.exec(String(a));
+    var mb = re.exec(String(b));
+    if (!ma || !mb) return false;
+    for (var i = 1; i <= 3; i++) {
+      if (Number(ma[i]) !== Number(mb[i])) return Number(ma[i]) < Number(mb[i]);
+    }
+    if (ma[4] && !mb[4]) return true;
+    if (!ma[4] || !mb[4]) return false;
+    return ma[4] < mb[4];
+  }
+
+  // Hosted, a helper older than the newest release gets a small card saying
+  // so, with the command that updates it. Dismissed per tab, per version.
+  var UPDATE_KEY = 'maussian.update-dismissed';
+  function offerUpdate() {
+    if (!HOSTED || !HELPER_RELEASE || !versionBelow(HELPER.version, HELPER_RELEASE)) return;
+    if (session && session.getItem(UPDATE_KEY) === HELPER_RELEASE) return;
+    var box = document.createElement('div');
+    box.setAttribute('role', 'region');
+    box.setAttribute('aria-label', 'Maussian update');
+    // Said once, politely; the card itself stays put until dismissed.
+    box.setAttribute('aria-live', 'polite');
+    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483646;max-width:340px;padding:14px 16px;'
+      + 'background:#fff;color:#1d1d1b;border:1px solid #dddcd7;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);'
+      + 'font:14px/1.45 system-ui,sans-serif';
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Dismiss');
+    close.style.cssText = 'position:absolute;top:6px;right:8px;border:0;background:none;font-size:18px;cursor:pointer;color:#5c5b57';
+    close.onclick = function () {
+      if (session) session.setItem(UPDATE_KEY, HELPER_RELEASE);
+      box.remove();
+    };
+    box.appendChild(close);
+    box.appendChild(para('Maussian ' + HELPER_RELEASE + ' is out (this computer has ' + HELPER.version + '). '
+      + 'Run this in a terminal to update; it restarts Maussian, so running agents stop:', 'margin:0 18px 0 0'));
+    box.appendChild(codeBlock('maussian update'));
+    document.body.appendChild(box);
+  }
   // Show the page this window loads (a reloaded pop-out stays a pop-out), and a
   // secondary window's renderer reads ?secondary=1 at load: fix the URL before
   // any renderer script runs.
@@ -541,6 +615,8 @@
     window.__maussianRequire = function () { throw new Error('Reloading'); };
     return;
   }
+  // Only on the page that stays (not one about to be replaced above).
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', offerUpdate); else offerUpdate();
 
   // ---- ipcRenderer over the socket -----------------------------------------
   var listeners = Object.create(null);
@@ -647,7 +723,7 @@
         if (!p) return;
         delete pending[msg.id];
         if (msg.ok) p.resolve(msg.value);
-        else p.reject(new Error("Error invoking remote method '" + p.ch + "': Error: " + msg.error));
+        else p.reject(invokeError(p.ch, msg.error));
         return;
       }
       if (msg.t === 'evt') {

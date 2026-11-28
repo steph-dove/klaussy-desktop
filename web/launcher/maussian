@@ -99,6 +99,7 @@ Usage: maussian <command>
   unpair <id>      forget one browser (an id or prefix from status)
   unpair-all       forget every paired browser
   autostart on|off start Maussian when you log in, or don't
+  update           install the newest version (restarts it; running agents stop)
   uninstall        stop it and remove it (your projects and settings stay)
   version          the installed version
 
@@ -106,32 +107,74 @@ Logs: $LOG
 EOF
 }
 
+# Starts the helper in the background, so closing this terminal doesn't stop
+# it, and waits for it to say it's up. With no flags it opens the browser
+# itself; none are passed through from the command line, since --no-open would
+# put a pairing link in the log. --background (after an update) opens nothing.
+start_helper() {
+  mkdir -p "$LOG_DIR"
+  touch "$LOG"
+  from=$(($(wc -c <"$LOG") + 1))
+  nohup "$NODE" "$HELPER" --installed --hosted "$@" >>"$LOG" 2>&1 &
+  pid=$!
+  echo "Starting Maussian..."
+  i=0
+  while [ $i -lt 120 ]; do
+    if tail -c +"$from" "$LOG" | grep -q "is running on this computer\|already running on this computer"; then
+      tail -c +"$from" "$LOG" | grep -v "^ *$" | grep -v "^[0-9][0-9]:" || true
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      tail -c +"$from" "$LOG" >&2
+      exit 1
+    fi
+    sleep 0.5
+    i=$((i + 1))
+  done
+  echo "Maussian is still starting. Logs: $LOG"
+}
+
 cmd=${1:-start}
 [ $# -gt 0 ] && shift
 case $cmd in
-  start)
-    # No flags passed through: --no-open would put a pairing link in the log.
-    mkdir -p "$LOG_DIR"
-    touch "$LOG"
-    from=$(($(wc -c <"$LOG") + 1))
-    # In the background, so closing this terminal doesn't stop it; it opens the browser itself.
-    nohup "$NODE" "$HELPER" --installed --hosted >>"$LOG" 2>&1 &
-    pid=$!
-    echo "Starting Maussian..."
-    i=0
-    while [ $i -lt 120 ]; do
-      if tail -c +"$from" "$LOG" | grep -q "is running on this computer\|already running on this computer"; then
-        tail -c +"$from" "$LOG" | grep -v "^ *$" | grep -v "^[0-9][0-9]:" || true
-        exit 0
-      fi
-      if ! kill -0 "$pid" 2>/dev/null; then
-        tail -c +"$from" "$LOG" >&2
-        exit 1
-      fi
-      sleep 0.5
-      i=$((i + 1))
+  start) start_helper ;;
+  update)
+    # The hosted installer (from desktop.maussian.ai, like the first install;
+    # it checks the archive against the checksum it carries) into this same
+    # folder. It stops Maussian first, so running agents end: asked first in a
+    # terminal, and needs --yes (or -y) from a script.
+    yes=
+    for arg in "$@"; do
+      case $arg in
+        -y | --yes) yes=1 ;;
+        *) echo "maussian update: unknown option $arg" >&2; exit 2 ;;
+      esac
     done
-    echo "Maussian is still starting. Logs: $LOG"
+    if [ -z "$yes" ]; then
+      if ! (: </dev/tty) 2>/dev/null; then
+        echo "maussian update restarts Maussian, which stops running agents. Run it with --yes to go ahead." >&2
+        exit 2
+      fi
+      printf 'Updating restarts Maussian, which stops any running agents. Update now? [y/N] ' >/dev/tty
+      reply=
+      read -r reply </dev/tty || reply=n
+      case $reply in [yY]*) ;; *) echo "Not updated."; exit 0 ;; esac
+    fi
+    if [ -f "$AGENT" ]; then autostart=1; else autostart=0; fi
+    script=$(mktemp "${TMPDIR:-/tmp}/maussian-update.XXXXXX")
+    trap 'rm -f "$script"' EXIT
+    url=${MAUSSIAN_INSTALL_URL:-https://desktop.maussian.ai/desktop/install.sh}
+    if command -v curl >/dev/null 2>&1; then curl -fsSL "$url" -o "$script"
+    else wget -q -O "$script" "$url"; fi || { echo "Couldn't download the installer from $url." >&2; exit 1; }
+    if ! MAUSSIAN_HOME="$ROOT" MAUSSIAN_AUTOSTART=$autostart MAUSSIAN_NO_START=1 sh "$script"; then
+      # Whatever is in place now (the old install, put back, or the new one)
+      # is started again rather than left stopped.
+      echo "The update didn't finish; starting the Maussian that's installed." >&2
+      start_helper --background || true
+      exit 1
+    fi
+    # Without opening a tab: the one that's open reconnects by itself.
+    start_helper --background
     ;;
   run) exec "$NODE" "$HELPER" --installed --hosted "$@" ;;
   stop) helper --stop ;;

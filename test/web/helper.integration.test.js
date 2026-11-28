@@ -275,6 +275,18 @@ test('`--hosted` links the hosted UI with the port, and it pairs, signs in and o
   assert.equal((await socket({ wsOrigin: HOSTED })).closed, 4401);
 });
 
+test('/__bind says which helper this is: its version and the channels it handles', async () => {
+  const b = newBrowser();
+  const code = linkCode((await run([])).out).code;
+  const { browserId } = json(await post('/__pair', { code, publicKey: b.publicKey }));
+  const ticket = await signIn(b, browserId);
+  const bound = json(await post('/__bind', {}, { 'X-Maussian-Ticket': ticket }));
+  assert.equal(bound.version, require('../../package.json').version);
+  for (const ch of ['check-dependencies', 'check-dependencies-quick', 'agent-login-terminal', 'install-requirements']) {
+    assert.ok(bound.handles.includes(ch), ch);
+  }
+});
+
 // ---- the socket ---------------------------------------------------------------------
 
 test('the socket refuses every way in without a session', async () => {

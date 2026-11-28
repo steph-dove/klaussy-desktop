@@ -71,7 +71,7 @@ function build(out, { release = readRelease() } = {}) {
   fs.writeFileSync(path.join(out, 'web/preload.js'), pages.wrapPreload(fs.readFileSync(path.join(ROOT, 'preload.js'), 'utf8')));
   const pageDir = path.join(out, 'renderer');
   for (const page of PAGES) {
-    const html = pages.injectBridge(fs.readFileSync(path.join(ROOT, 'renderer', page), 'utf8'), { hosted: true });
+    const html = pages.injectBridge(fs.readFileSync(path.join(ROOT, 'renderer', page), 'utf8'), { hosted: true, helperRelease: release.version });
     fs.writeFileSync(path.join(pageDir, page), withIntegrity(html, pageDir));
   }
   // At desktop.maussian.ai/desktop/install.sh, where the connect card points.
