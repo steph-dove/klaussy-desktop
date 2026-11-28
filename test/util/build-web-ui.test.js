@@ -74,3 +74,24 @@ test('the CDN header check wants the helper in connect-src and the locked-down d
   assert.deepStrictEqual(cspProblems(good.replace("frame-ancestors 'none'", "frame-ancestors *")), ["frame-ancestors isn't 'none'"]);
   assert.deepStrictEqual(cspProblems(good.replace("script-src 'self'; ", '')), ['no script-src']);
 });
+
+test('every browser page gets the Maussian icon for its tab, and it resolves to a PNG beside the page', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maussian-web-ui-icon-'));
+  try {
+    build(out, { release: RELEASE });
+    for (const page of PAGES) {
+      const html = fs.readFileSync(path.join(out, 'renderer', page), 'utf8');
+      const links = [...html.matchAll(/<link rel="icon"[^>]*href="([^"]+)"/g)];
+      assert.strictEqual(links.length, 1, page);
+      const icon = path.join(out, 'renderer', links[0][1]);
+      assert.ok(fs.readFileSync(icon).subarray(0, 8).equals(PNG), `${page}: ${links[0][1]} is a PNG`);
+    }
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+  // The helper's own pages get it too; the source pages (the desktop app) don't.
+  const src = fs.readFileSync(path.join(ROOT, 'renderer', 'index.html'), 'utf8');
+  assert.ok(!src.includes('rel="icon"'));
+  assert.ok(pages.injectBridge(src).includes(pages.ICON_TAG));
+});

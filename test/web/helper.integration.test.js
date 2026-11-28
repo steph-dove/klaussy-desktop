@@ -140,6 +140,15 @@ test('a request naming another host is refused (DNS rebinding)', async () => {
   assert.equal((await request('GET', '/renderer/index.html', { headers: { Host: `evil.example:${port}` } })).status, 403);
 });
 
+test('the helper serves the tab icon its pages link, as a PNG', async () => {
+  const page = await request('GET', '/renderer/index.html');
+  const href = /<link rel="icon"[^>]*href="([^"]+)"/.exec(page.body);
+  assert.ok(href, 'the page links an icon');
+  const icon = await request('GET', `/renderer/${href[1]}`);
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers['content-type'], 'image/png');
+});
+
 test('malformed paths get a 400 and traversal a 404, and the helper stays up', async () => {
   assert.equal((await request('GET', '/%zz')).status, 400);
   assert.equal((await request('GET', '/renderer/%00.js')).status, 400);

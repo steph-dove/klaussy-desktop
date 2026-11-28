@@ -8,6 +8,9 @@
 // goes ahead of both. Relative, because the pages sit
 // at <base>renderer/<page> in both: / on the helper, /desktop/ when hosted.
 const BRIDGE_TAGS = '<script src="../web/bridge.js"></script><script src="../web/preload.js"></script>';
+// The tab's icon (renderer/favicon.png, beside the pages). Only browser pages
+// get it: the desktop app's windows don't have a tab.
+const ICON_TAG = '<link rel="icon" type="image/png" href="favicon.png">';
 
 // What the hosted page's CSP must add to connect-src to reach the helper. The
 // hosted CSP is an HTTP header, set by the CDN (klaussy-cloud
@@ -26,7 +29,7 @@ function injectBridge(html, { hosted = false } = {}) {
   // The loading screen goes first and counts every script tag on the page,
   // its own and the bridge's included, for its progress bar.
   const LOADING = '<script src="../web/loading.js" data-scripts="0"></script>';
-  let out = html.replace('<title>', `${LOADING}${tags}\n  <title>`);
+  let out = html.replace('<title>', `${LOADING}${tags}${ICON_TAG}\n  <title>`);
   const scripts = (out.match(/<script\b[^>]*\ssrc=/g) || []).length;
   out = out.replace(LOADING, LOADING.replace('data-scripts="0"', `data-scripts="${scripts}"`));
   if (hosted) {
@@ -44,4 +47,4 @@ function wrapPreload(src) {
   return `(function (require, process) {\n${src}\n})(window.__maussianRequire, window.__maussianProcess);\n`;
 }
 
-module.exports = { injectBridge, wrapPreload, HELPER_CONNECT };
+module.exports = { injectBridge, wrapPreload, HELPER_CONNECT, ICON_TAG };
