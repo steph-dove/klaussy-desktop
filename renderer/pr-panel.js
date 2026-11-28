@@ -267,6 +267,12 @@ window.PRPanel = (function () {
     prInfoEl.querySelector('.pr-access-retry').addEventListener('click', function () { loadPR(); });
   }
 
+  // Switching account from the top bar (account-switcher.js) retries a PR
+  // that failed for access, rather than leaving the error up.
+  window.addEventListener('maussian:gh-account-changed', function () {
+    if (prInfoEl && prInfoEl.querySelector('.pr-access-error')) loadPR();
+  });
+
   async function loadCachedAiReview(worktreeAtRequest, prNumber) {
     var host = document.getElementById('pr-ai-review');
     if (!host) return;

@@ -3499,3 +3499,72 @@ body.task-branchless #ahead-behind {
   height: 24px;
   transform: translate(-50%, -50%);
 }
+
+/* --- GitHub account switcher in the top bar (account-switcher.js) --- */
+.topbar-account {
+  position: absolute;
+  top: 0;
+  right: 12px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  -webkit-app-region: no-drag;
+}
+body:not(.custom-titlebar) .topbar-account { display: none; }
+.topbar-account-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+body.has-window-color .topbar-account-btn { color: var(--window-color-text, var(--text)); }
+.topbar-account-btn:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
+.topbar-account-btn:focus-visible { outline: 2px solid var(--accent, #79b8ff); outline-offset: 2px; }
+.topbar-account-btn.is-warning { border-color: var(--warning); }
+.topbar-account-warn { color: var(--warning); }
+.topbar-account-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-account-menu {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  min-width: 240px;
+  padding: 6px;
+  background: var(--sidebar-bg, #151823);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  z-index: 1001;
+}
+.topbar-account-head { padding: 6px 10px 4px; font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
+.topbar-account-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.topbar-account-item:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.topbar-account-item:focus-visible { background: color-mix(in srgb, var(--text) 10%, transparent); outline: 2px solid var(--accent, #79b8ff); outline-offset: -2px; }
+.topbar-account-check { width: 14px; color: var(--accent, #79b8ff); }
+.topbar-account-note { margin-left: auto; font-size: 11px; color: var(--warning); }
+.topbar-account-sep { height: 1px; margin: 6px 4px; background: var(--border); }
