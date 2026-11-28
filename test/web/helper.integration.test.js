@@ -418,3 +418,34 @@ test('--stop with no ps to check by stops the live pid, as before the check', as
     other.kill();
   }
 });
+
+test('another program on the first port: it takes the next one instead of crashing', async () => {
+  const blocker = http.createServer().listen(0, '127.0.0.1');
+  await new Promise((r) => blocker.once('listening', r));
+  const busy = blocker.address().port;
+  const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'maussian-web-busy-'));
+  const p = spawn(process.execPath, [START, '--no-open'], { env: { ...env, MAUSSIAN_WEB_USERDATA: ud, MAUSSIAN_PORT: String(busy) }, cwd: ROOT });
+  try {
+    let out = '';
+    const link = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no link:\n${out}`)), 60000);
+      const onData = (d) => {
+        out += d;
+        const found = linkCode(out);
+        if (found) { clearTimeout(timer); resolve(found); }
+      };
+      p.stdout.on('data', onData);
+      p.stderr.on('data', onData);
+      p.on('exit', (code) => { clearTimeout(timer); reject(new Error(`exited ${code}:\n${out}`)); });
+    });
+    // Before the fix it died on the busy port and never printed a link.
+    assert.equal(link.port, busy + 1);
+    assert.equal(p.exitCode, null, 'still running');
+  } finally {
+    const exited = p.exitCode === null ? new Promise((r) => p.once('exit', r)) : Promise.resolve();
+    p.kill();
+    await exited;
+    blocker.close();
+    fs.rmSync(ud, { recursive: true, force: true });
+  }
+});

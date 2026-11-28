@@ -725,6 +725,13 @@ const wss = new WebSocketServer({
   verifyClient: ({ origin, req }) => hostOk(req.headers.host) && originOk(origin),
 });
 
+// ws re-emits the HTTP server's errors here, and with no listener it would
+// throw. Until we're listening, listen() handles them (a busy port moves on to
+// the next one); after that they're logged.
+wss.on('error', (err) => {
+  if (server.listening) console.error('[web] server error:', err.message);
+});
+
 wss.on('connection', (ws) => {
   if (preAuthSockets >= PRE_AUTH_MAX_SOCKETS) return ws.close(1013, 'Busy');
   preAuthSockets++;

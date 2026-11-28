@@ -170,7 +170,9 @@ It's on a host of its own, not the account app's (app.klaussy.com today,
 app.maussian.ai after the domain move), so a bug in the account pages can't
 reach a paired key. That's also why the helper no longer accepts
 app.maussian.ai. Safari blocks an https page
-from reaching 127.0.0.1; there, use the helper's own link.
+from reaching 127.0.0.1, so the connect card tells Safari users up front to use
+Chrome, Edge or Firefox. (From a checkout, `npm run web` serves its own
+127.0.0.1 page, which Safari can open; the standalone helper has no UI to serve.)
 
 **The standalone helper.** Someone without the desktop app or a checkout gets
 the helper as an archive (`scripts/build-helper.js`, one per platform:
@@ -336,7 +338,12 @@ Batch 3 (done):
    (`brew` and `npx` behind "other ways") and a link to the trust page.
 3. The install asks one question, "Start Maussian when you log in? (Y/n)", then
    opens `desktop.maussian.ai/desktop/#pair=<one-time token>`.
-4. The open tab notices the helper and connects by itself.
+4. The open tab notices the helper and connects by itself (done: it checks every
+   3 s for 30 minutes, says "Almost there" once the helper answers, and signs in
+   as soon as the tab the helper opened has paired the browser, whose key every
+   tab shares; a reload does the same). Only a 401 rejects that key; other
+   failures are retried. Windows, phones and tablets get a card pointing to the
+   desktop app instead and don't wait; a tab without session storage says so.
 5. Chrome asks once to allow local network access; the card said it would.
 6. A setup checklist: git, gh sign-in, each agent CLI, with copy-to-install for
    anything missing. One agent is enough to continue.
@@ -404,7 +411,7 @@ config (no autostart, pinned version, allowed agents and hosts).
 
 | Risk | Mitigation |
 | --- | --- |
-| Safari blocks the hosted page from reaching localhost | the helper opens its own localhost URL in Safari |
+| Safari blocks the hosted page from reaching localhost | the connect card says so and points to Chrome, Edge or Firefox; a checkout's `npm run web` page works in Safari |
 | Chrome's local network prompt alarms people | warn first on the connect card; a recovery screen |
 | desktop.maussian.ai compromised drives every paired helper | CI-only deploys, strict CSP + SRI, helper-side confirmation of destructive actions |
 | Endpoint security flags a new localhost listener | signed binaries, documented port, the trust page, MDM config |
