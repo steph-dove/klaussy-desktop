@@ -213,8 +213,22 @@ window.ThemeManager = (function () {
       }
     });
 
+    // In a browser the system theme is the browser's (the helper can't see
+    // the OS appearance, and says light): follow prefers-color-scheme.
+    var browserScheme = browserDarkQuery();
+    var onScheme = function (e) {
+      if (isSystemMode) {
+        resolvedSystemPreset = e.matches ? 'dark' : 'light';
+        applyPresetColors(resolvedSystemPreset);
+      }
+    };
+    // addListener for older Safari; if neither, main's signal below is used.
+    var following = false;
+    if (browserScheme && browserScheme.addEventListener) { browserScheme.addEventListener('change', onScheme); following = true; }
+    else if (browserScheme && browserScheme.addListener) { browserScheme.addListener(onScheme); following = true; }
+
     // Listen for system theme changes from main process
-    if (window.klaus.ui.onSystemThemeChanged) {
+    if (window.klaus.ui.onSystemThemeChanged && !following) {
       window.klaus.ui.onSystemThemeChanged(function (isDark) {
         if (isSystemMode) {
           resolvedSystemPreset = isDark ? 'dark' : 'light';
@@ -231,10 +245,23 @@ window.ThemeManager = (function () {
     }
   }
 
+  // The browser's own light/dark setting, when this page runs in a browser
+  // (web/bridge.js sets __maussianProcess); null in the desktop app.
+  function browserDarkQuery() {
+    if (!window.__maussianProcess || !window.matchMedia) return null;
+    return window.matchMedia('(prefers-color-scheme: dark)');
+  }
+
   function applySystem(persist) {
     isSystemMode = true;
     currentPreset = 'system';
     if (persist !== false) window.klaus.ui.setTheme({ preset: 'system' });
+    var browserScheme = browserDarkQuery();
+    if (browserScheme) {
+      resolvedSystemPreset = browserScheme.matches ? 'dark' : 'light';
+      applyPresetColors(resolvedSystemPreset);
+      return;
+    }
     // Ask main process for current system theme
     if (window.klaus.ui.getSystemTheme) {
       window.klaus.ui.getSystemTheme().then(function (isDark) {

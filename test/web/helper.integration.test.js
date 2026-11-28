@@ -470,3 +470,26 @@ test('another program on the first port: it takes the next one instead of crashi
     fs.rmSync(ud, { recursive: true, force: true });
   }
 });
+
+test('the installed helper drops a GH_TOKEN from where it was started; a checkout keeps it', async () => {
+  const start = (extra, flags) => new Promise((resolve, reject) => {
+    const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'maussian-web-ghtoken-'));
+    const p = spawn(process.execPath, [START, '--no-open', ...flags], {
+      env: { ...env, MAUSSIAN_WEB_USERDATA: ud, MAUSSIAN_PORT: String(46000 + Math.floor(Math.random() * 9000)), ...extra }, cwd: ROOT,
+    });
+    let out = '';
+    const timer = setTimeout(() => { p.kill(); reject(new Error(`no link:\n${out}`)); }, 60000);
+    const onData = (d) => {
+      out += d;
+      if (/Open: /.test(out)) {
+        clearTimeout(timer);
+        p.once('exit', () => { fs.rmSync(ud, { recursive: true, force: true }); resolve(out); });
+        p.kill();
+      }
+    };
+    p.stdout.on('data', onData);
+    p.stderr.on('data', onData);
+  });
+  assert.match(await start({ GH_TOKEN: 'ghp_test_not_real' }, ['--installed']), /Ignoring GH_TOKEN from the environment/);
+  assert.doesNotMatch(await start({ GH_TOKEN: 'ghp_test_not_real' }, []), /Ignoring GH_TOKEN/);
+});

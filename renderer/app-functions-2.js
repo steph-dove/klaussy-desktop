@@ -361,6 +361,7 @@ window.App = window.App || {};
     if (App.prReviewMounted) {
       commands.push({ label: 'Run AI Review', action: function () { window.Voice.reportAiReview(window.PrReview.runAiReviewNow()); } });
     }
+    commands.push({ label: 'Preferences\u2026', action: function () { window.klaus.ui.openPreferences(); } });
     commands.push({ label: 'How to use Maussian', action: function () { Dialogs.showHowToUse(); } });
     commands.push({ label: 'Keyboard shortcuts', action: function () { Dialogs.showShortcuts(); } });
     commands.push({ label: 'Run Slash Command…', action: function () { Dialogs.showSlashLauncher(); } });

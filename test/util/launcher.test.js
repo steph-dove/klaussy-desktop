@@ -124,3 +124,18 @@ test('update without a terminal to ask in, and without --yes, changes nothing', 
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Run it with --yes to go ahead/);
 });
+
+// The helper drops an inherited GH_TOKEN only with --installed (web/helper.js),
+// so every way the launcher starts it must pass that.
+test('the launcher always starts the helper as installed', { skip: process.platform === 'win32' }, (t) => {
+  const { root, run } = fakeInstall(t);
+  const record = path.join(path.dirname(root), 'args');
+  fs.writeFileSync(path.join(root, 'node', 'bin', 'node'), `#!/bin/sh\necho "$*" >> '${record}'\necho "Maussian is running on this computer."\n`, { mode: 0o755 });
+  for (const args of [['run', '--background'], ['start'], ['status'], ['stop']]) {
+    const r = run(args, { GH_TOKEN: 'from-the-terminal' });
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+  }
+  for (const line of fs.readFileSync(record, 'utf8').trim().split('\n')) {
+    assert.match(line, /helper\.js --installed\b/, line);
+  }
+});

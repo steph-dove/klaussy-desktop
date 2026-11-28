@@ -3508,6 +3508,7 @@ body.task-branchless #ahead-behind {
   bottom: 0;
   display: flex;
   align-items: center;
+  gap: 8px;
   -webkit-app-region: no-drag;
 }
 body:not(.custom-titlebar) .topbar-account { display: none; }
@@ -3568,3 +3569,7 @@ body.has-window-color .topbar-account-btn { color: var(--window-color-text, var(
 .topbar-account-check { width: 14px; color: var(--accent, #79b8ff); }
 .topbar-account-note { margin-left: auto; font-size: 11px; color: var(--warning); }
 .topbar-account-sep { height: 1px; margin: 6px 4px; background: var(--border); }
+.topbar-settings-btn { width: 26px; padding: 0; justify-content: center; }
+.topbar-account-item[aria-disabled="true"] { cursor: default; color: var(--text-dim); }
+.topbar-account-env { padding: 6px 10px 2px; font-size: 12px; line-height: 1.4; color: var(--text-dim); max-width: 300px; }
+.topbar-account-env-cmd { margin: 4px 10px 6px; padding: 6px 8px; border-radius: 6px; background: var(--bg); font-family: var(--mono, ui-monospace, monospace); font-size: 11px; word-break: break-all; user-select: all; }

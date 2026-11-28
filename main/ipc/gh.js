@@ -15,6 +15,7 @@ const { discoverReposOnDisk } = require('./repo');
 const { resolveAgentBin } = require('../util/agent-bin');
 const { parseGhDeviceCode, ghWantsUserToOpenBrowser } = require('../util/gh-device-code');
 const { gitBinToProbe, gitInstallCommand } = require('../util/git-check');
+const { envTokenVar } = require('../util/gh-error');
 
 // Parse `gh auth status` output into structured account records.
 //
@@ -108,7 +109,10 @@ ipcMain.handle('open-external', (_event, { url }) => {
 
 // List authed accounts with per-account validity. One bad token must NOT
 // hide the other accounts — see readGhAccounts() for the recovery path.
-ipcMain.handle('gh-list-accounts', async () => readGhAccountsChecked());
+// envToken: GH_TOKEN or GITHUB_TOKEN when one is set in this process, which
+// overrides every account below (and makes `gh auth switch` refuse).
+ipcMain.handle('gh-list-accounts', async () => withEnvToken(await readGhAccountsChecked()));
+function withEnvToken(result) { return { ...result, envToken: envTokenVar() }; }
 
 ipcMain.handle('gh-switch-account', async (_event, { username }) => {
   if (!username) return { error: 'Missing username' };
@@ -1091,5 +1095,6 @@ module.exports = {
   normalizeExtras,
   agentLoginScripts,
   signInOffer,
+  withEnvToken,
   GH_HOSTNAME_RE,
 };

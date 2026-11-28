@@ -102,13 +102,19 @@ test('the browser gets the top bar on any OS; the desktop app only on macOS', ()
 
 // ---- account-switcher.js ------------------------------------------------------
 
-function switcher({ accounts, titlebar = true, switchResult, onSwitch } = {}) {
+function switcher({ accounts, titlebar = true, switchResult, onSwitch, envToken, browser = false, slowList = false } = {}) {
   const dom = makeDom();
   if (titlebar) dom.body.classList.add('custom-titlebar');
   const state = { accounts: accounts.map((a) => ({ ...a })), reads: 0, switched: [], logins: [] };
   const klaus = {
     gh: {
-      listAccounts: async () => { state.reads++; return { accounts: state.accounts.map((a) => ({ ...a })) }; },
+      listAccounts: async () => {
+        state.reads++;
+        if (slowList) await new Promise((r) => setTimeout(r, 30));
+        const r = { accounts: state.accounts.map((a) => ({ ...a })) };
+        if (envToken !== undefined) r.envToken = envToken;
+        return r;
+      },
       switchAccount: async (u) => {
         state.switched.push(u);
         if (onSwitch) return onSwitch(u, state);
@@ -118,16 +124,28 @@ function switcher({ accounts, titlebar = true, switchResult, onSwitch } = {}) {
     },
   };
   const toasts = [];
+  const calls = [];
+  klaus.ui = { openPreferences: () => calls.push('preferences') };
   const { events } = run(SWITCHER, dom, klaus, {
-    Dialogs: { showGhLogin: (o) => state.logins.push(o), showGhAccounts() {} },
+    Dialogs: {
+      showGhLogin: (o) => state.logins.push(o), showGhAccounts: () => calls.push('accounts'),
+      checkAndPromptDeps: () => calls.push('setup'), showShortcuts: () => calls.push('shortcuts'),
+      showMcpServers: () => calls.push('mcp'), showHowToUse: () => calls.push('howto'),
+    },
+    App: {
+      showThemePicker: () => calls.push('theme'), showAboutDialog: () => calls.push('about'),
+      showLogViewer: () => { throw new Error('log viewer broke'); },
+    },
     toast: { error: (m) => toasts.push(m) },
     A11y: { announce() {} },
+    ...(browser ? { __maussianProcess: {} } : {}),
   });
   const wrap = dom.bar.children[0];
-  const button = wrap && wrap.children[0];
+  const settings = wrap && wrap.children[0];
+  const button = wrap && wrap.children[1];
   const menu = () => wrap.children.find((c) => c.classes.has('topbar-account-menu'));
   const menuItems = () => (menu() ? menu().children.filter((c) => c.tag === 'button') : []);
-  return { dom, state, events, toasts, wrap, button, menu, menuItems };
+  return { dom, state, events, toasts, wrap, button, settings, menu, menuItems, calls };
 }
 
 const TWO = [{ username: 'steph-dove', active: true, valid: true }, { username: 'stephanie913', active: false, valid: true }];
@@ -224,4 +242,76 @@ test('a forced read while one is in flight reads again afterwards', async () => 
   s.button.click();
   await flush();
   assert.strictEqual(s.state.reads, before + 1);
+});
+
+test('the settings menu reaches everything a browser tab has no app menu for', async () => {
+  const s = switcher({ accounts: TWO });
+  await flush();
+  s.settings.click();
+  const labels = s.menuItems().map((i) => i.textContent);
+  assert.deepStrictEqual(labels, ['Preferences…', 'Theme…', 'Git accounts…', 'Setup check…', 'MCP servers…',
+    'Keyboard shortcuts', 'How to use Maussian', 'Logs', 'About Maussian']);
+  assert.ok(s.menu().children.some((c) => c.attrs.role === 'separator'));
+  s.settings.click(); // closes it
+  for (const label of labels) {
+    s.settings.click();
+    s.menuItems().find((i) => i.textContent === label).click();
+  }
+  assert.deepStrictEqual(s.calls, ['preferences', 'theme', 'accounts', 'setup', 'mcp', 'shortcuts', 'howto', 'about']);
+  assert.match(s.toasts[0], /log viewer broke/, 'a failing item says so');
+});
+
+test('the settings button toggles its menu, and replaces the account menu, never stacks on it', async () => {
+  const s = switcher({ accounts: TWO, slowList: true });
+  await flush();
+  s.settings.click();
+  assert.ok(s.menu());
+  s.settings.click();
+  assert.strictEqual(s.menu(), undefined, 'second click closes');
+  // The account menu is still loading when settings is clicked.
+  s.button.click();
+  s.settings.click();
+  await new Promise((r) => setTimeout(r, 80));
+  await flush();
+  const menus = s.wrap.children.filter((c) => c.classes.has('topbar-account-menu'));
+  assert.strictEqual(menus.length, 1);
+  assert.strictEqual(menus[0].attrs['aria-label'], 'Settings and help');
+});
+
+test('a token in charge: the pill says so, switching is off, and the fix fits what’s running', async () => {
+  // The desktop app started from a terminal.
+  let s = switcher({ accounts: TWO, envToken: 'GH_TOKEN' });
+  await flush();
+  assert.match(s.button.textContent, /\$GH_TOKEN/);
+  s.button.click();
+  await flush();
+  assert.match(s.menu().textContent, /Quit Maussian and open it from the Dock or Finder/);
+  assert.ok(!s.menu().children.some((c) => c.tag === 'code'));
+  const other = s.menuItems().find((i) => /stephanie913/.test(i.textContent));
+  assert.strictEqual(other.getAttribute('aria-disabled'), 'true');
+  other.click();
+  await flush();
+  assert.deepStrictEqual(s.state.switched, []);
+  // A checkout's npm run web in a browser.
+  s = switcher({ accounts: TWO, envToken: 'GITHUB_TOKEN', browser: true });
+  await flush();
+  s.button.click();
+  await flush();
+  const code = s.menu().children.find((c) => c.tag === 'code');
+  assert.strictEqual(code.textContent, 'env -u GH_TOKEN -u GITHUB_TOKEN npm run web -- --hosted');
+});
+
+test('an older installed helper that doesn’t report the token: a refused switch explains it, with maussian', async () => {
+  const s = switcher({
+    accounts: TWO,
+    browser: true,
+    onSwitch: () => ({ error: 'The value of the GH_TOKEN environment variable is being used for authentication.' }),
+  });
+  await flush();
+  s.button.click();
+  await flush();
+  s.menuItems().find((i) => /stephanie913/.test(i.textContent)).click();
+  await flush();
+  assert.match(s.toasts[0], /Can’t switch accounts while \$GH_TOKEN is set\. Restart Maussian without it: maussian stop && env -u/);
+  assert.match(s.button.textContent, /\$GH_TOKEN/);
 });

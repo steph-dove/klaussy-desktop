@@ -128,3 +128,24 @@ test('with no env token the account advice is unchanged', () => {
   assert.match(cls.summary, /for the signed-in account/);
   assert.doesNotMatch(cls.summary, /GH_TOKEN/);
 });
+
+// The CI view's "Bad credentials (HTTP 401)" with a stale GH_TOKEN: signing in
+// to gh again can't help while the variable is set, so it's named instead.
+test('a 401 under GH_TOKEN names the variable instead of telling you to sign in', () => {
+  const cls = withEnv({ GH_TOKEN: 'gho_expired' }, () => classifyGhError(
+    'gh: Bad credentials (HTTP 401)', { target: 'Maussian/klaussy-cloud' },
+  ));
+  assert.equal(cls.kind, 'auth');
+  assert.match(cls.summary, /GitHub refused the token in \$GH_TOKEN for Maussian\/klaussy-cloud/);
+  assert.match(cls.fix, /Unset GH_TOKEN/);
+  const plain = withEnv({}, () => classifyGhError('gh: Bad credentials (HTTP 401)'));
+  assert.match(plain.summary, /gh isn't authenticated/);
+});
+
+test('the accounts list says which token, if any, is in charge', () => {
+  const { withEnvToken } = require('../../main/ipc/gh');
+  const accounts = { accounts: [{ username: 'a', active: true, valid: true }], error: null };
+  assert.equal(withEnv({ GITHUB_TOKEN: 'x' }, () => withEnvToken(accounts)).envToken, 'GITHUB_TOKEN');
+  assert.equal(withEnv({}, () => withEnvToken(accounts)).envToken, null);
+  assert.deepEqual(withEnv({}, () => withEnvToken(accounts)).accounts, accounts.accounts);
+});

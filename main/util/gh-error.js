@@ -112,6 +112,17 @@ function classifyGhError(raw, ctx = {}) {
     };
   }
   if (has(/bad credentials|http 401|not logged in|no github hosts|gh auth login|authentication failed/i)) {
+    // A token in the environment overrides gh's accounts, so signing in again
+    // changes nothing: name the variable, since it's the one GitHub refused.
+    const envVar = envTokenVar();
+    if (envVar) {
+      return {
+        kind: 'auth',
+        summary: `GitHub refused the token in $${envVar}${target} (expired or revoked). While it's set, Maussian uses it instead of your gh accounts.`,
+        fix: `Unset ${envVar} where Maussian was started, then start it again.`,
+        retryable: false,
+      };
+    }
     return {
       kind: 'auth',
       summary: `gh isn't authenticated (or the token expired).${acctNote}`,

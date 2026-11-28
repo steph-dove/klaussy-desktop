@@ -87,6 +87,24 @@ const PRE_AUTH_MAX_SOCKETS = 8;
 const argv = process.argv.slice(2);
 const args = new Set(argv);
 
+// The installed helper is started from whatever terminal ran `maussian start`
+// or the installer, and a GH_TOKEN exported there would override gh's own
+// accounts: every call would use that token and `gh auth switch` would refuse.
+// The desktop app, started from the Dock, never sees one, so the installed
+// helper drops it too and uses gh's accounts like the app. (`npm run web` from
+// a checkout keeps it: a developer may have set it on purpose.)
+// (The launcher, web/launcher/maussian, always passes --installed.) Said once,
+// when it starts serving, not for one-shot commands like --status.
+const droppedTokens = [];
+if (args.has('--installed')) {
+  for (const name of ['GH_TOKEN', 'GITHUB_TOKEN']) {
+    if (process.env[name]) {
+      droppedTokens.push(name);
+      delete process.env[name];
+    }
+  }
+}
+
 // How to name a command in what this prints: the launcher's subcommands when
 // installed, npm's flags from a checkout.
 const LAUNCHER = !!process.env.MAUSSIAN_LAUNCHER;
@@ -813,6 +831,7 @@ wss.on('connection', (ws) => {
 // ---- start / stop -------------------------------------------------------------
 
 function onListening() {
+  for (const name of droppedTokens) console.log(`[web] Ignoring ${name} from the environment; Maussian uses gh's own accounts.`);
   // The desktop app and a second `npm run web` find us through the lock.
   instanceLock.update(USER_DATA, { port });
   electron.__web.markReady();
