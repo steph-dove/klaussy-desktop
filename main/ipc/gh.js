@@ -672,17 +672,40 @@ ipcMain.handle('check-dependencies', async () => {
 // so re-running it after a partial install just fills in the missing pieces.
 
 // Agent installs are guarded and non-fatal so one failure can't abort the rest under `set -e`.
-function installScriptMac(agents) {
-  const names = agents.map((a) => a.displayName).join(', ');
+// What the install covers beyond git, Node, gh and the agents: Ollama (local
+// tab autocomplete, ~2 GB) and glab (GitLab) only when asked for, so a first
+// install is the essentials. extras: { ollama, glab }, booleans.
+// For text dropped into a bash "..." string and a PowerShell '...' string.
+function bashDq(s) { return String(s).replace(/[\\"$`]/g, '\\$&'); }
+function psSq(s) { return String(s).replace(/'/g, "''"); }
+function psDq(s) { return String(s).replace(/[`"$]/g, '`$&'); }
+
+// Only a literal true asks for an extra.
+function normalizeExtras(given) {
+  const g = given && typeof given === 'object' ? given : {};
+  return { ollama: g.ollama === true, glab: g.glab === true };
+}
+
+function extrasList(extras) {
+  return [extras && extras.glab ? 'GitLab CLI' : null, extras && extras.ollama ? 'Ollama' : null].filter(Boolean);
+}
+function summaryLine(agents, extras) {
+  const names = agents.map((a) => a.displayName).join(', ') || 'none selected';
+  return ['Node', 'GitHub CLI', ...extrasList(extras)].join(', ') + ` + agent CLIs: ${names}`
+    + (extras && extras.ollama ? ' (about 2 GB, mostly Ollama)' : '');
+}
+
+function installScriptMac(agents, extras = {}) {
+  const formulas = ['node', 'gh', extras.glab ? 'glab' : null, extras.ollama ? 'ollama' : null].filter(Boolean).join(' ');
   const installs = agents.map((a) => `if ! command -v ${a.bin} >/dev/null 2>&1; then
-  echo "→ ${a.displayName}: ${a.installCommand}"
-  ${a.installCommand} || echo "⚠ ${a.displayName} install failed — retry it later."
+  echo "→ ${bashDq(a.displayName)}: ${bashDq(a.installCommand)}"
+  ${a.installCommand} || echo "⚠ ${bashDq(a.displayName)} install failed — retry it later."
 fi`).join('\n\n');
-  const logins = agents.map((a) => `echo "       • ${a.displayName}: ${a.loginCommand}"`).join('\n');
+  const logins = agents.map((a) => `echo "       • ${bashDq(a.displayName)}: ${bashDq(a.loginCommand)}"`).join('\n');
   return `#!/bin/bash
 set -e
 echo "Installing Maussian requirements…"
-echo "(Node, GitHub CLI, GitLab CLI, Ollama + agent CLIs: ${names || 'none selected'} — ~2 GB total, mostly Ollama)"
+echo "(${bashDq(summaryLine(agents, extras))})"
 echo
 
 if ! xcode-select -p >/dev/null 2>&1; then
@@ -716,8 +739,8 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 
 # brew install is idempotent — safe to call on already-installed formulas.
-echo "→ brew install node gh glab ollama"
-brew install node gh glab ollama
+echo "→ brew install ${formulas}"
+brew install ${formulas}
 
 # Make brew's bins reachable in this shell before invoking npm —
 # fresh installs add to PATH via shell rc files this subshell hasn't sourced.
@@ -729,29 +752,28 @@ ${installs}
 echo
 echo "✓ All requirements installed."
 echo
-echo "Next steps:"
-echo "  1. Run 'gh auth login' to authenticate GitHub (or use Maussian's Sign in button)"
-echo "  2. Run 'glab auth login' to authenticate GitLab (if you use GitLab)"
-echo "  3. Sign in to the agent(s) you'll use — run each once:"
+echo "Next steps (back in Maussian, click Re-check if it hasn't updated):"
+echo "  • Run 'gh auth login' to authenticate GitHub (or use Maussian's Sign in button)"${extras.glab ? `
+echo "  • Run 'glab auth login' to authenticate GitLab"` : ''}
+echo "  • Sign in to the agent(s) you'll use — run each once:"
 ${logins}
 echo
 read -p "Press Enter to close this window…"
 `;
 }
 
-function installScriptWin(agents) {
-  const names = agents.map((a) => a.displayName).join(', ');
+function installScriptWin(agents, extras = {}) {
   // Per-agent: skip if already on PATH; a failure is caught so it can't abort
   // the rest (ErrorActionPreference is 'Stop').
   const installs = agents.map((a) => `if (-not (Test-Cmd ${a.bin})) {
-  Write-Host '→ ${a.displayName}'
-  try { ${a.installCommand} } catch { Write-Host "⚠ ${a.displayName} install failed: $_" }
+  Write-Host '→ ${psSq(a.displayName)}'
+  try { ${a.installCommand} } catch { Write-Host "⚠ ${psDq(a.displayName)} install failed: $_" }
   Sync-Path
 }`).join('\n\n');
-  const logins = agents.map((a) => `Write-Host '       • ${a.displayName}: ${a.loginCommand}'`).join('\n');
+  const logins = agents.map((a) => `Write-Host '       • ${psSq(a.displayName)}: ${psSq(a.loginCommand)}'`).join('\n');
   return `$ErrorActionPreference = 'Stop'
 Write-Host 'Installing Maussian requirements…'
-Write-Host '(Node, GitHub CLI, Ollama + agent CLIs: ${names || 'none selected'} — ~2 GB total, mostly Ollama)'
+Write-Host '(${psSq(summaryLine(agents, extras))})'
 Write-Host ''
 
 function Test-Cmd($name) { return [bool](Get-Command $name -ErrorAction SilentlyContinue) }
@@ -765,12 +787,12 @@ function Sync-Path {
 }
 Sync-Path
 
-Write-Host '→ winget install Git, Node, GitHub CLI, GitLab CLI, Ollama'
+Write-Host '→ winget install Git, Node, GitHub CLI${extrasList(extras).map((x) => `, ${x}`).join('')}'
 winget install --id Git.Git         -e --accept-source-agreements --accept-package-agreements
 winget install --id OpenJS.NodeJS   -e --accept-source-agreements --accept-package-agreements
-winget install --id GitHub.cli      -e --accept-source-agreements --accept-package-agreements
-try { winget install --id GitLab.glab -e --accept-source-agreements --accept-package-agreements } catch {}
-winget install --id Ollama.Ollama   -e --accept-source-agreements --accept-package-agreements
+winget install --id GitHub.cli      -e --accept-source-agreements --accept-package-agreements${extras.glab ? `
+try { winget install --id GitLab.glab -e --accept-source-agreements --accept-package-agreements } catch {}` : ''}${extras.ollama ? `
+try { winget install --id Ollama.Ollama -e --accept-source-agreements --accept-package-agreements } catch { Write-Host "⚠ Ollama install failed: $_" }` : ''}
 
 Sync-Path
 
@@ -780,17 +802,16 @@ Write-Host ''
 Write-Host '✓ All requirements installed.' -ForegroundColor Green
 Write-Host ''
 Write-Host 'Next steps:'
-Write-Host '  1. Run ''gh auth login'' to authenticate GitHub (or use Maussian''s Sign in button)'
-Write-Host '  2. Run ''glab auth login'' to authenticate GitLab (if you use GitLab)'
-Write-Host '  3. Sign in to the agent(s) you''ll use — run each once:'
+Write-Host '  • Run ''gh auth login'' to authenticate GitHub (or use Maussian''s Sign in button)'${extras.glab ? `
+Write-Host '  • Run ''glab auth login'' to authenticate GitLab'` : ''}
+Write-Host '  • Sign in to the agent(s) you''ll use — run each once:'
 ${logins}
 Write-Host ''
 Read-Host 'Press Enter to close this window'
 `;
 }
 
-function installScriptLinux(agents) {
-  const names = agents.map((a) => a.displayName).join(', ');
+function installScriptLinux(agents, extras = {}) {
   // Per-agent: npm-global writes into the apt-installed system node_modules, so
   // it needs root; a script installer (e.g. Antigravity's curl|bash) installs
   // into the user's home (~/.local/bin) and must NOT run under sudo, or it lands
@@ -798,41 +819,44 @@ function installScriptLinux(agents) {
   const installs = agents.map((a) => {
     const line = a.installCommand.startsWith('npm ') ? `sudo ${a.installCommand}` : a.installCommand;
     return `if ! command -v ${a.bin} >/dev/null 2>&1; then
-  echo "→ ${a.displayName}: ${line}"
-  ${line} || echo "⚠ ${a.displayName} install failed — retry it later."
+  echo "→ ${bashDq(a.displayName)}: ${bashDq(line)}"
+  ${line} || echo "⚠ ${bashDq(a.displayName)} install failed — retry it later."
 fi`;
   }).join('\n\n');
-  const logins = agents.map((a) => `echo "       • ${a.displayName}: ${a.loginCommand}"`).join('\n');
+  const logins = agents.map((a) => `echo "       • ${bashDq(a.displayName)}: ${bashDq(a.loginCommand)}"`).join('\n');
   return `#!/bin/bash
 set -e
 echo "Installing Maussian requirements…"
-echo "(Node, GitHub CLI, GitLab CLI, Ollama + agent CLIs: ${names || 'none selected'} — ~2 GB total, mostly Ollama)"
+echo "(${bashDq(summaryLine(agents, extras))})"
 echo "(sudo password may be required)"
 echo
 
-echo "→ apt install git, nodejs, npm, gh, glab"
+echo "→ apt install git, nodejs, npm, gh${extras.glab ? ', glab' : ''}"
 sudo apt update
 sudo apt install -y git nodejs npm gh || sudo apt install -y git nodejs npm
+if ! command -v gh >/dev/null 2>&1; then
+  echo "⚠ GitHub CLI (gh) isn't in this system's apt sources. Install it from https://github.com/cli/cli#installation"
+fi${extras.glab ? `
 if ! command -v glab >/dev/null 2>&1; then
   sudo apt install -y glab || echo "⚠ glab not found in apt repo — install from gitlab.com/gitlab-org/cli"
-fi
+fi` : ''}
 hash -r
 
 ${installs}
 hash -r
 
-if ! command -v ollama >/dev/null 2>&1; then
+${extras.ollama ? `if ! command -v ollama >/dev/null 2>&1; then
   echo "→ curl … | sh   (official Ollama installer; sudo for the daemon)"
   curl -fsSL https://ollama.com/install.sh | sh
 fi
-
+` : ''}
 echo
 echo "✓ All requirements installed."
 echo
 echo "Next steps:"
-echo "  1. Run 'gh auth login' to authenticate GitHub (or use Maussian's Sign in button)"
-echo "  2. Run 'glab auth login' to authenticate GitLab (if you use GitLab)"
-echo "  3. Sign in to the agent(s) you'll use — run each once:"
+echo "  • Run 'gh auth login' to authenticate GitHub (or use Maussian's Sign in button)"${extras.glab ? `
+echo "  • Run 'glab auth login' to authenticate GitLab"` : ''}
+echo "  • Sign in to the agent(s) you'll use — run each once:"
 ${logins}
 echo
 read -p "Press Enter to close this window…"
@@ -906,13 +930,22 @@ async function openScriptInTerminal(stem, scripts) {
   return { ok: true };
 }
 
+// What the Setup Check polls while an install runs: binaries on disk, nothing run.
+ipcMain.handle('check-dependencies-quick', () => {
+  const config = loadConfig();
+  const agents = {};
+  for (const p of allProviders()) if (!p.remoteBackend) agents[p.id] = binFor(p.id, config);
+  return require('../util/quick-deps').quickDeps(agents);
+});
+
 ipcMain.handle('install-requirements', async (_event, opts) => {
   const agents = installerAgentsInfo(opts && opts.agentIds);
+  const extras = normalizeExtras(opts && opts.extras);
   try {
     return await openScriptInTerminal('klaussy-install', {
-      mac: installScriptMac(agents),
-      win: installScriptWin(agents),
-      linux: installScriptLinux(agents),
+      mac: installScriptMac(agents, extras),
+      win: installScriptWin(agents, extras),
+      linux: installScriptLinux(agents, extras),
     });
   } catch (err) {
     return { error: err.message };
@@ -984,5 +1017,6 @@ module.exports = {
   installScriptWin,
   installScriptLinux,
   ghLoginScripts,
+  normalizeExtras,
   GH_HOSTNAME_RE,
 };

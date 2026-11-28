@@ -371,7 +371,8 @@ window.Dialogs = (function () {
   // another terminal and verify without restarting.
   async function checkAndPromptDeps(opts) {
     var force = opts && opts.force;
-    var deps = await window.klaus.gh.checkDependencies();
+    // A redraw while installing passes the check it just ran.
+    var deps = (opts && opts.deps) || await window.klaus.gh.checkDependencies();
     var ghBad = !deps.gh.installed || !deps.gh.authed;
     // Agent list: prefer the multi-agent `agents` array; fall back to the
     // legacy single-Claude shape for older main processes.
@@ -388,6 +389,17 @@ window.Dialogs = (function () {
     if (!ghBad && !noAgent && !gitBad && !force) return; // all good, stay quiet
 
     var existing = document.getElementById('deps-overlay');
+    // A redraw (Re-check, or an install landing) keeps Optional open or shut as it was.
+    var wasOptional = existing && existing.querySelector('.deps-optional');
+    var optionalOpen = wasOptional ? wasOptional.open : !!force;
+    // ...and the agents and extras ticked in it.
+    // Keyed by kind too: the Ollama agent and the Ollama extra share a value.
+    var tickKey = function (el) { return (el.classList.contains('deps-extra-check') ? 'extra:' : 'agent:') + el.value; };
+    var ticked = null;
+    if (existing && existing.querySelector('.deps-agent-check, .deps-extra-check')) {
+      ticked = {};
+      existing.querySelectorAll('.deps-agent-check, .deps-extra-check').forEach(function (el) { ticked[tickKey(el)] = el.checked; });
+    }
     if (existing) existing.remove();
 
     var overlay = document.createElement('div');
@@ -503,7 +515,7 @@ window.Dialogs = (function () {
     var optionalRows = glabRow + bitbucketRow + azureRow + optionalAgentHtml.join('');
     var optionalCount = [glabRow, bitbucketRow, azureRow].filter(Boolean).length + optionalAgentHtml.length;
     var optionalSection = optionalCount
-      ? '<details class="deps-optional"' + (force ? ' open' : '') + '>'
+      ? '<details class="deps-optional"' + (optionalOpen ? ' open' : '') + '>'
         + '<summary>Optional: other Git hosts and agents (' + optionalCount + ')</summary>'
         + '<div class="deps-optional-rows">' + optionalRows + '</div>'
       + '</details>'
@@ -524,8 +536,7 @@ window.Dialogs = (function () {
       { name: deps.platform === 'darwin' ? 'Xcode Command Line Tools' : 'Git', why: deps.platform === 'darwin' ? 'Apple’s developer tools, including git. Only installed if missing.' : 'Worktrees, diffs and commits.' },
       { name: 'Node.js + npm',     why: 'Runtime for the agent CLIs and other npm-installed tools.' },
       { name: 'GitHub CLI (gh)',   why: 'GitHub PR review, CI status, and auth.' },
-      { name: 'GitLab CLI (glab)', why: 'GitLab MR review, CI status, and auth.' },
-      { name: 'Ollama',              why: 'Local model server for inline tab-autocomplete. Runs on your machine — no code leaves your laptop. ~2 GB.' },
+      { name: 'Anything you tick under “Also install”', why: 'Off unless you ask for it.' },
     ];
     var installableAgents = agentList.filter(function (a) { return !a.installed && a.installCommand; });
     if (installableAgents.length) {
@@ -543,6 +554,20 @@ window.Dialogs = (function () {
         }).join('')
       + '</fieldset>'
       : '';
+    // Not needed to start, so off by default: a first install is the essentials.
+    var extrasOptions = [
+      { id: 'ollama', label: 'Tab autocomplete, run on your machine (Ollama, about 2 GB)' },
+    ];
+    if (!(deps.glab && deps.glab.installed)) extrasOptions.push({ id: 'glab', label: 'GitLab CLI (glab): for GitLab repos' });
+    var extrasPicker = '<fieldset class="deps-agent-picker deps-extras-picker">'
+      + '<legend>Also install (optional)</legend>'
+      + extrasOptions.map(function (x) {
+        return '<label class="deps-agent-option">'
+          + '<input type="checkbox" class="deps-extra-check" value="' + escHtml(x.id) + '" />'
+          + '<span>' + escHtml(x.label) + '</span>'
+        + '</label>';
+      }).join('')
+    + '</fieldset>';
     var requirementList = requirements.map(function (r) {
       return '<li><strong>' + escHtml(r.name) + '</strong> — ' + escHtml(r.why) + '</li>';
     }).join('');
@@ -553,8 +578,9 @@ window.Dialogs = (function () {
           + '<ul class="deps-install-list">' + requirementList + '</ul>'
         + '</details>'
         + agentPicker
+        + extrasPicker
         + '<button class="deps-install-btn" type="button">Install requirements</button>'
-        + '<p class="deps-install-hint">Opens your ' + escHtml(platformLabel) + ' terminal and installs the bundle (~2 GB total — Ollama is the bulk of it). You’ll still complete <code>gh auth login</code> and sign in to the agents you picked once it finishes.</p>'
+        + '<p class="deps-install-hint">Opens your ' + escHtml(platformLabel) + ' terminal and installs what’s missing. This dialog updates by itself as things land. Then sign in to GitHub and the agents you picked.</p>'
       + '</div>'
       : '';
 
@@ -578,6 +604,11 @@ window.Dialogs = (function () {
 
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
+    if (ticked) {
+      dialog.querySelectorAll('.deps-agent-check, .deps-extra-check').forEach(function (el) {
+        if (Object.prototype.hasOwnProperty.call(ticked, tickKey(el))) el.checked = ticked[tickKey(el)];
+      });
+    }
 
     overlay.addEventListener('click', function (e) { if (e.target === overlay) overlay.remove(); });
     dialog.querySelector('.deps-close').addEventListener('click', function () { overlay.remove(); });
@@ -669,7 +700,13 @@ window.Dialogs = (function () {
         var orig = installBtn.textContent;
         installBtn.disabled = true;
         installBtn.textContent = 'Opening terminal…';
-        var result = await window.klaus.gh.installRequirements(agentIds);
+        try {
+        var extras = {};
+        dialog.querySelectorAll('.deps-extra-check:checked').forEach(function (el) { extras[el.value] = true; });
+        var result = await window.klaus.gh.installRequirements(agentIds, extras);
+        } catch (e) {
+          result = { error: (e && e.message) || String(e) };
+        }
         installBtn.disabled = false;
         if (result && result.error) {
           installBtn.textContent = orig;
@@ -678,10 +715,12 @@ window.Dialogs = (function () {
           }
           return;
         }
-        // The install runs in an external terminal — we can't watch it
-        // finish, so prompt the user to re-check once they're done.
-        installBtn.textContent = 'Installing in terminal…';
-        stickyInfo('Installer running in your terminal. Click Re-check when it finishes.');
+        // The install runs in an external terminal, so watch for what it
+        // installs instead. The button stays usable: if that terminal closes
+        // or fails, running it again is one click.
+        installBtn.textContent = 'Installer opened in Terminal. Run it again';
+        A11y.announce('The installer opened in your terminal. This dialog updates as things install.');
+        watchInstall(deps);
       });
     }
     if (opts && opts.fromRecheck) {
@@ -694,6 +733,57 @@ window.Dialogs = (function () {
         ? missing.length + ' missing: ' + missing.join(', ')
         : 'All required dependencies found');
     }
+  }
+
+  // What the full check found, as one string, to tell when it changes.
+  function depsSignature(d) {
+    var agents = (d.agents || []).map(function (a) { return a.id + ':' + !!a.installed + ':' + a.authed; }).join(',');
+    return [!!(d.git && d.git.installed), !!(d.gh && d.gh.installed), !!(d.gh && d.gh.authed),
+      !!(d.glab && d.glab.installed), !!(d.glab && d.glab.authed), agents].join('|');
+  }
+
+  // While an install (or a sign-in) runs in a terminal: every 4 s look for new
+  // binaries on disk, which runs nothing, and run the full check, which spawns
+  // a probe per tool, only when that changes or every 30 s (sign-ins don't put
+  // anything on disk). Redraw only when the full check's answer changed. Stops
+  // after 30 minutes, or once no Setup Check is open; one watcher at a time.
+  var installWatch = null;
+  var QUICK_MS = 4000;
+  var FULL_MS = 30000;
+  function watchInstall(deps) {
+    clearInterval(installWatch);
+    var started = Date.now();
+    var lastFull = Date.now();
+    var lastSig = depsSignature(deps);
+    var lastQuick = null;
+    var busy = false;
+    installWatch = setInterval(async function () {
+      if (!document.getElementById('deps-overlay') || Date.now() - started > 30 * 60 * 1000) {
+        clearInterval(installWatch);
+        installWatch = null;
+        return;
+      }
+      if (busy) return;
+      busy = true;
+      try {
+        var quick = JSON.stringify(await window.klaus.gh.checkDependenciesQuick());
+        // The first look runs the full check too, so nothing that landed
+        // before it (a fast install) waits for the 30 s one.
+        var moved = lastQuick === null || quick !== lastQuick;
+        lastQuick = quick;
+        if (!moved && Date.now() - lastFull < FULL_MS) return;
+        lastFull = Date.now();
+        var full = await window.klaus.gh.checkDependencies();
+        var sig = depsSignature(full);
+        if (sig === lastSig) return;
+        lastSig = sig;
+        await checkAndPromptDeps({ force: true, fromRecheck: true, deps: full });
+      } catch (e) {
+        console.error('[deps] re-check while installing failed', e);
+      } finally {
+        busy = false;
+      }
+    }, QUICK_MS);
   }
 
   function depRow(d) {
