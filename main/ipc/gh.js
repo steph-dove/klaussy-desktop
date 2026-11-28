@@ -596,6 +596,8 @@ ipcMain.handle('check-dependencies', async () => {
       loginCommand: auth.loginCommand,
     };
   });
+  const offers = signInOffer(agents.map((a) => ({ ...a, canSignIn: !!agentLoginScripts(a.id) })));
+  for (const a of agents) a.signIn = offers[a.id];
 
   return {
     agents,
@@ -975,6 +977,75 @@ function ghLoginScripts(hostname) {
   };
 }
 
+// Signing in to an agent, in a terminal: its own login command, from the
+// provider table (never from the page), run through the binary the Setup
+// Check found (`bin`, which honors a configured path) when there is one. Some
+// agents sign in on first run, so their command is the bare CLI; the note says
+// how to get back out. Null for an unknown agent, one with nothing to sign in
+// to here, or an odd command.
+const LOGIN_CMD_RE = /^[a-z][\w-]*( [a-z][\w-]*)*$/;
+function shSq(s) { return `'${String(s).replace(/'/g, "'\\''")}'`; }
+function agentLoginScripts(agentId, { bin } = {}) {
+  const p = getProvider(agentId);
+  if (!p || p.remoteBackend || agentId === 'ollama') return null;
+  const cmd = authMetaFor(agentId).loginCommand;
+  if (!cmd || !LOGIN_CMD_RE.test(cmd)) return null;
+  const [exe, ...args] = cmd.split(' ');
+  const tail = args.length ? ` ${args.join(' ')}` : '';
+  const name = p.displayName || agentId;
+  const hint = args.length
+    ? 'Follow the prompts to sign in.'
+    : `${name} starts and asks you to sign in. Once you're signed in, quit it (/exit or Ctrl+C).`;
+  const posix = `#!/bin/bash
+# Fresh installs land in these; a new shell may not have them on PATH yet.
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+echo "Signing in to ${bashDq(name)}."
+echo "${bashDq(hint)}"
+echo
+${bin ? shSq(bin) : exe}${tail}
+echo
+read -p "Done. Go back to Maussian. Press Enter to close…"
+`;
+  const win = `# A fresh install may not be on this window's PATH yet.
+$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+Write-Host 'Signing in to ${psSq(name)}.'
+Write-Host '${psSq(hint)}'
+Write-Host ''
+& ${bin ? `'${psSq(bin)}'` : exe}${tail}
+Write-Host ''
+Read-Host 'Done. Go back to Maussian. Press Enter to close'
+`;
+  return { mac: posix, linux: posix, win };
+}
+
+// Which agents the Setup Check offers a terminal sign-in for: 'needed' when a
+// probe says it's signed out; 'suggested' when it's the only agent installed
+// and nothing can tell (a first setup, where it most likely isn't signed in
+// yet); otherwise null, so a working setup isn't cluttered with buttons.
+// agents: [{ id, installed, authed, canSignIn }].
+function signInOffer(agents) {
+  const installed = agents.filter((a) => a.installed).length;
+  const out = {};
+  for (const a of agents) {
+    out[a.id] = !a.installed || !a.canSignIn ? null
+      : a.authed === false ? 'needed'
+        : a.authed !== true && installed === 1 ? 'suggested' : null;
+  }
+  return out;
+}
+
+ipcMain.handle('agent-login-terminal', async (_event, opts) => {
+  const agentId = opts && opts.agentId;
+  const p = getProvider(agentId);
+  const scripts = p && agentLoginScripts(agentId, { bin: resolveAgentBin(binFor(agentId, loadConfig())) });
+  if (!scripts) return { error: 'There’s no sign-in for that agent here.' };
+  try {
+    return await openScriptInTerminal('maussian-agent-login', scripts);
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+
 ipcMain.handle('gh-login-terminal', async (_event, opts) => {
   const hostname = (opts && opts.hostname) || 'github.com';
   if (!GH_HOSTNAME_RE.test(hostname)) return { error: 'Invalid hostname.' };
@@ -1018,5 +1089,7 @@ module.exports = {
   installScriptLinux,
   ghLoginScripts,
   normalizeExtras,
+  agentLoginScripts,
+  signInOffer,
   GH_HOSTNAME_RE,
 };

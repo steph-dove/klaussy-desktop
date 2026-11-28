@@ -838,6 +838,7 @@ contextBridge.exposeInMainWorld('klaus', {
     installRequirements: (agentIds, extras) => ipcRenderer.invoke('install-requirements', { agentIds, extras }),
     loginStart: (hostname) => ipcRenderer.invoke('gh-login-start', { hostname }),
     loginInTerminal: (hostname) => ipcRenderer.invoke('gh-login-terminal', { hostname }),
+    agentLoginInTerminal: (agentId) => ipcRenderer.invoke('agent-login-terminal', { agentId }),
     installDevTools: () => ipcRenderer.invoke('install-dev-tools'),
     loginCancel: () => ipcRenderer.invoke('gh-login-cancel'),
     onLoginEvent: (callback) => {

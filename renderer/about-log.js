@@ -496,13 +496,22 @@ window.Dialogs = (function () {
       var fixes = [];
       if (!a.installed && a.installCommand) fixes.push(a.installCommand); // every agent shows its install command
       if (notSignedIn && a.loginCommand) fixes.push(a.loginCommand);
+      // Sign in from a terminal: when it's known to be signed out, or when
+      // it's the only agent (a first setup), where nothing can tell either way.
+      // Main decides (gh.js signInOffer): 'needed' when it's signed out,
+      // 'suggested' when it's the only agent and nothing can tell.
+      var offerSignIn = a.signIn === 'needed' || a.signIn === 'suggested';
       var row = depRow({
         name: a.name,
         ok: a.installed && a.authed !== false,
         missing: !a.installed,
         version: a.version,
-        problem: problem,
+        problem: problem || (offerSignIn ? 'Sign in once before your first task, if you haven’t.' : null),
         fixes: fixes,
+        actions: offerSignIn ? [{
+          label: 'Sign in from Terminal', kind: 'agent-login', agent: a.id,
+          ariaLabel: 'Sign in to ' + a.name + ' from Terminal', secondary: a.signIn !== 'needed',
+        }] : null,
       });
       if (!a.installed && !noAgent) { optionalAgentHtml.push(row); return ''; }
       return row;
@@ -663,6 +672,33 @@ window.Dialogs = (function () {
     if (ghTerminalBtn) {
       ghTerminalBtn.addEventListener('click', function () { openGhLoginTerminal(); });
     }
+    dialog.querySelectorAll('[data-action="agent-login"]').forEach(function (btn) {
+      // Never left disabled: focus stays on it, and if that terminal is
+      // closed before signing in, opening another is one click.
+      var busy = false;
+      btn.addEventListener('click', async function () {
+        if (busy) return;
+        busy = true;
+        btn.setAttribute('aria-busy', 'true');
+        var result;
+        try {
+          result = await window.klaus.gh.agentLoginInTerminal(btn.dataset.agent);
+        } catch (e) {
+          result = { error: (e && e.message) || String(e) };
+        }
+        busy = false;
+        btn.removeAttribute('aria-busy');
+        if (result && result.error) {
+          if (window.toast && window.toast.error) window.toast.error('Couldn’t open a terminal: ' + result.error);
+          return;
+        }
+        btn.textContent = 'Opened in Terminal. Open again';
+        A11y.announce('Opened a terminal to sign in.');
+        // Agents that can say whether they're signed in update the row by themselves.
+        watchInstall(deps);
+      });
+    });
+
     var bbConnectBtn = dialog.querySelector('[data-action="bb-connect"]');
     if (bbConnectBtn) {
       bbConnectBtn.addEventListener('click', function () {
@@ -797,7 +833,9 @@ window.Dialogs = (function () {
     }).join('');
     var actions = d.actions || (d.action ? [d.action] : []);
     var actionBtn = actions.map(function (a) {
-      return '<button class="deps-action' + (a.secondary ? ' deps-action-secondary' : '') + '" type="button" data-action="' + escHtml(a.kind) + '">' + escHtml(a.label) + '</button>';
+      return '<button class="deps-action' + (a.secondary ? ' deps-action-secondary' : '') + '" type="button" data-action="' + escHtml(a.kind) + '"'
+        + (a.agent ? ' data-agent="' + escHtml(a.agent) + '"' : '')
+        + (a.ariaLabel ? ' aria-label="' + escHtml(a.ariaLabel) + '"' : '') + '>' + escHtml(a.label) + '</button>';
     }).join('');
     return '<div class="deps-row deps-row-' + iconCls + '">'
       + '<div class="deps-row-head">'
