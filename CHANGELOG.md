@@ -2,6 +2,14 @@
 
 All notable changes to Maussian Desktop (formerly Klaussy Desktop) are documented here.
 
+## 0.35.0
+
+### 🐍 klaussy Comes With the App
+
+- **No PyPI Needed**: Maussian now ships its own Python with `mauss` and `maussian-repo-conventions` already installed, so `klaussy`, `klaussy-hook` and `conventions` work on networks that block PyPI, like ones behind Microsoft Defender network protection.
+- **Hooks Stop Breaking**: the move off `klaussy-agents` could uninstall it before the new package failed to download, which left agents' hooks with no `klaussy-hook`. The app no longer installs, upgrades or uninstalls these tools; they update with the app.
+- **Works Outside the App Too**: launchers go in `~/.klaussy/bin` for agents, and in `~/.local/bin` for terminals, unless you already have your own copy there.
+
 ## 0.34.0
 
 ### 🌐 Maussian in Your Browser
