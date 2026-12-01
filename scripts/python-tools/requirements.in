@@ -1,0 +1,5 @@
+# The CLIs the app bundles. After changing a pin here, regenerate the hashed lock:
+#   uv pip compile scripts/python-tools/requirements.in --universal --generate-hashes \
+#     --python-version 3.12 --no-header --only-binary :all: -o scripts/python-tools/requirements.txt
+mauss==0.47.0
+maussian-repo-conventions==1.10.0

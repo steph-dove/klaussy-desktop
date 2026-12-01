@@ -40,6 +40,12 @@ const { app } = require('electron');
 const { execToolP: execFileP } = require('../util/exec');
 const { baseRepoForWorktree, defaultBranchOf } = require('../util/git-repo');
 const { loadConfig, saveConfig } = require('../util/config');
+const pythonTools = require('../util/python-tools');
+
+function runTool(name, args, opts) {
+  const inv = pythonTools.toolInvocation(name);
+  return execFileP(inv.file, [...inv.args, ...args], opts);
+}
 
 const inflight = new Map();  // base repo path -> Promise
 const memCache = new Map();  // base repo path -> { block, srcMtime, cliVersion }
@@ -193,6 +199,9 @@ const KLAUSSY_VERSION_NULL_TTL_MS = 60 * 1000;
 const AGENT_BINS = ['klaussy']; // klaussy-agents — no legacy klausify fallback
 let klaussyCli = { bin: null, version: null, at: 0, promise: null };
 function getKlaussyCli() {
+  const bundled = pythonTools.bundledVersion('mauss');
+  // Same shape as `klaussy --version` prints, so stamps from a pipx install still match.
+  if (bundled) return Promise.resolve({ bin: 'klaussy', version: `mauss ${bundled}`, at: Date.now(), promise: null });
   if (klaussyCli.promise) return klaussyCli.promise;
   if (klaussyCli.version) return Promise.resolve(klaussyCli);
   if (Date.now() - klaussyCli.at < KLAUSSY_VERSION_NULL_TTL_MS) return Promise.resolve(klaussyCli);
@@ -303,7 +312,12 @@ const TOOLS = [
   { cmd: 'klaussy', pkg: 'mauss', legacy: 'klaussy-agents' },
 ];
 
+function toolsBundled() {
+  return TOOLS.every((t) => pythonTools.toolInvocation(t.cmd).bundled);
+}
+
 async function toolPresent(cmd) {
+  if (pythonTools.toolInvocation(cmd).bundled) return true;
   try {
     await execFileP(cmd, ['--help'], { timeout: 15000 });
     return true;
@@ -380,6 +394,8 @@ async function detectToolOwner(pkg) {
 // answers '' for good.
 let conventionsCli = { version: '', at: 0, promise: null };
 function getConventionsVersion() {
+  const bundled = pythonTools.bundledVersion(CONVENTIONS_PKG);
+  if (bundled) return Promise.resolve(bundled);
   if (conventionsCli.promise) return conventionsCli.promise;
   if (conventionsCli.version) return Promise.resolve(conventionsCli.version);
   if (Date.now() - conventionsCli.at < KLAUSSY_VERSION_NULL_TTL_MS) return Promise.resolve('');
@@ -526,6 +542,13 @@ async function moveOffLegacyTools({ exec = execFileP, candidates = pythonCandida
 
 function ensureReviewTools() {
   if (toolsPromise) return toolsPromise;
+  if (toolsBundled()) {
+    toolsPromise = pythonTools.launcherError().then((reason) => {
+      if (reason) notifyWindows({ type: 'launchers-failed', reason });
+      return true;
+    });
+    return toolsPromise;
+  }
   toolsPromise = (async () => {
     // GUI launches start with a minimal PATH, so pipx/uv/python may be invisible
     // even though they're installed. Refresh PATH from the user's shell first so
@@ -620,6 +643,8 @@ function ensureReviewTools() {
 // best-effort and fully background — never blocks or surfaces failures.
 const TOOLS_UPGRADE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 async function upgradeReviewToolsIfDue() {
+  // Bundled tools update with the app.
+  if (toolsBundled()) return;
   try {
     const cfg = loadConfig();
     if (Date.now() - (cfg.reviewToolsCheckedAt || 0) < TOOLS_UPGRADE_INTERVAL_MS) return;
@@ -682,7 +707,7 @@ let outdatedNotified = false;
 // version it stays quiet.
 async function warnIfKlaussyOutdated() {
   try {
-    if (outdatedNotified) return;
+    if (outdatedNotified || toolsBundled()) return;
     const cli = await getKlaussyCli();
     if (!cli.version) return;
     const latest = await latestKlaussyVersion();
@@ -702,6 +727,10 @@ function warnKlaussyTooOldForLocal(current) {
 // Force an immediate upgrade (the "Upgrade now" action), bypassing the daily
 // gate — re-probes and reports whether the machine cleared the floor; never throws
 async function upgradeReviewToolsNow() {
+  if (toolsBundled()) {
+    const { version } = await getKlaussyCli();
+    return { version, min: version, ok: true };
+  }
   try {
     const cfg = loadConfig();
     cfg.reviewToolsCheckedAt = 0; // clear the daily gate so the upgrade runs now
@@ -1339,7 +1368,7 @@ function ensureRepoIntel(repoOrWorktreePath) {
       notifyWindows({ type: 'started', repoPath: base, enriching: !!currentVersion && loadConfig().repoIntelEnrich === true });
 
       // Pass 1 — graph data: always safe (writes only .conventions/).
-      await execFileP('conventions', ['discover', '--format', 'json', '-q'], {
+      await runTool('conventions', ['discover', '--format', 'json', '-q'], {
         cwd: base,
         timeout: 5 * 60 * 1000,
         maxBuffer: 16 * 1024 * 1024,
@@ -1375,7 +1404,7 @@ function ensureRepoIntel(repoOrWorktreePath) {
         // CLAUDE.md and restore it if the run somehow replaced it.
         let preClaudeMd = null;
         try { preClaudeMd = fs.readFileSync(a.claudeMd, 'utf-8'); } catch { /* absent */ }
-        const { stdout: initOut } = await execFileP(cli.bin, initArgs, {
+        const { stdout: initOut } = await runTool(cli.bin, initArgs, {
           timeout: 15 * 60 * 1000, // enrichment invokes the claude CLI
           maxBuffer: 16 * 1024 * 1024,
         });
@@ -1410,7 +1439,7 @@ function ensureRepoIntel(repoOrWorktreePath) {
         } catch { /* CLAUDE.md exists — never let the CLI touch it */ }
         if (claimed) {
           try {
-            await execFileP('conventions', ['discover', '--format', 'claude', '-q'], {
+            await runTool('conventions', ['discover', '--format', 'claude', '-q'], {
               cwd: base,
               timeout: 5 * 60 * 1000,
               maxBuffer: 16 * 1024 * 1024,

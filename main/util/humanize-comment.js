@@ -12,6 +12,7 @@
 // Returns the humanized string; passes non-strings through unchanged.
 
 const { execFile, execFileSync } = require('child_process');
+const { toolInvocation } = require('./python-tools');
 
 // Sentence-initial filler openers, stripped at the start of the text or a line
 // (so we don't cut mid-sentence), and the following word is re-capitalized.
@@ -153,7 +154,8 @@ function humanizeCommentJs(input) {
 function humanizeComment(input) {
   if (typeof input !== 'string' || !input) return input;
   try {
-    const out = execFileSync('klaussy', ['humanize'], {
+    const klaussy = toolInvocation('klaussy');
+    const out = execFileSync(klaussy.file, [...klaussy.args, 'humanize'], {
       input,
       encoding: 'utf-8',
       timeout: 15000,
@@ -171,7 +173,8 @@ function humanizeCommentP(input) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = execFile('klaussy', ['humanize'], {
+      const klaussy = toolInvocation('klaussy');
+      child = execFile(klaussy.file, [...klaussy.args, 'humanize'], {
         encoding: 'utf-8',
         timeout: 15000,
         maxBuffer: 8 * 1024 * 1024,

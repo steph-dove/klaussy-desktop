@@ -35,6 +35,7 @@
     "release:mac": "node scripts/release-mac.js",
     "postinstall": "node scripts/postinstall.js",
     "voice:fetch": "node scripts/fetch-voice-model.js",
+    "python:fetch": "node scripts/fetch-python-tools.js",
     "web": "node web/start.js",
     "build:web-ui": "node scripts/build-web-ui.js",
     "build:helper": "node scripts/build-helper.js",
@@ -102,6 +103,10 @@
       {
         "from": "vendor/voice-model",
         "to": "voice-model"
+      },
+      {
+        "from": "vendor/python-tools/${platform}-${arch}",
+        "to": "python-tools"
       }
     ],
     "mac": {
@@ -139,7 +144,7 @@
         "NSMicrophoneUsageDescription": "Maussian uses the microphone only for voice input you start, and transcribes speech on this machine."
       }
     },
-    "beforePack": "scripts/fetch-voice-model.js",
+    "beforePack": "scripts/before-pack.js",
     "afterSign": "build/notarize.js",
     "dmg": {
       "title": "Maussian ${version} ${arch}",

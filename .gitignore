@@ -14,6 +14,8 @@ build/*
 !build/win-sign.js
 # Speech model fetched by scripts/fetch-voice-model.js; shipped via extraResources.
 vendor/voice-model/
+# Python runtime + bundled CLIs built by scripts/fetch-python-tools.js; shipped via extraResources.
+vendor/python-tools/
 icon.iconset/
 *.log
 npm-debug.log*

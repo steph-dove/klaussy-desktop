@@ -206,6 +206,10 @@ window.App = window.App || {};
         window.toast.warn('Repo-analysis tools (' + (ev.missing || []).join(', ') + ') couldn’t be installed automatically (' + (ev.reason || 'unknown') + '). Maussian will retry in the background.');
         return;
       }
+      if (ev.type === 'launchers-failed') {
+        window.toast.warn('The klaussy launchers Maussian sets up for agents aren’t working: ' + (ev.reason || 'unknown error') + '. Agent hooks that call klaussy-hook may fail.');
+        return;
+      }
       if (ev.type === 'tools-outdated') {
         var msg = 'klaussy-agents is out of date (' + (ev.current || '?') + ' → needs ' + (ev.min || '?') + '). '
           + (ev.reason === 'local-init'

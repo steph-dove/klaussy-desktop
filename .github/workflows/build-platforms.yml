@@ -106,6 +106,14 @@ jobs:
           path: vendor/voice-model
           key: voice-model-${{ hashFiles('main/util/voice-model.json') }}
 
+      # Same for the bundled Python and its CLIs: beforePack rebuilds them only when
+      # the pinned runtime, the lock or the build script changed.
+      - name: Cache bundled Python tools
+        uses: actions/cache@v4
+        with:
+          path: vendor/python-tools
+          key: python-tools-${{ runner.os }}-${{ hashFiles('scripts/python-tools/manifest.json', 'scripts/python-tools/requirements.txt', 'scripts/fetch-python-tools.js') }}
+
       - name: Build
         run: npm run ${{ matrix.script }}
         env:

@@ -152,6 +152,8 @@ function install() {
 
   runConfigMigrations();
   fixSpawnPath();
+  // Early, so restored agents' hooks find the launchers.
+  if (!process.env.KLAUSSY_E2E) require('../util/python-tools').prepareBundle();
 
   app.whenReady().then(() => {
     require('./permissions').install();

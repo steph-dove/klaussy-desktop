@@ -25,6 +25,9 @@ const testUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'klaussy-test-'));
 process.env.HOME = testUserData;
 process.env.USERPROFILE = testUserData;
 
+// A fetched vendor/ bundle would bypass the PATH stubs tests use for `klaussy`.
+require('../main/util/python-tools').setBundle(null);
+
 const fakeApp = {
   getPath(name) {
     if (name === 'userData') return testUserData;

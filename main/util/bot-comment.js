@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execToolP } = require('./exec');
+const { toolInvocation } = require('./python-tools');
 
 const FINDING_LINE = /^\*\*[^*\n]*·[^*\n]*\*\*[ \t]*$/gm;
 
@@ -37,7 +38,8 @@ async function botCommentBodies(findings) {
     const diffPath = path.join(dir, 'pr.diff');
     fs.writeFileSync(reportPath, report);
     fs.writeFileSync(diffPath, diff);
-    const { stdout } = await execToolP('klaussy', ['review-post', '--report', reportPath, '--diff', diffPath], {
+    const klaussy = toolInvocation('klaussy');
+    const { stdout } = await execToolP(klaussy.file, [...klaussy.args, 'review-post', '--report', reportPath, '--diff', diffPath], {
       timeout: 30000, maxBuffer: 16 * 1024 * 1024,
     });
     const bodies = new Array(findings.length).fill(null);

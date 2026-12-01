@@ -89,6 +89,8 @@ module.exports = async function beforePack() {
 };
 module.exports.fetchModel = fetchModel;
 module.exports.verifyModel = verifyModel;
+module.exports.download = download;
+module.exports.sha256File = sha256File;
 
 if (require.main === module) {
   fetchModel().then(
