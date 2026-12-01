@@ -3,6 +3,20 @@
 > [!IMPORTANT]
 > **License: source-available, not open source.** © 2026 Dovatech LLC, licensed under the [Sustainable Use License](https://github.com/steph-dove/klaussy-desktop/blob/main/LICENSE). It's free for personal use, non-commercial use, and use inside your own company. Selling it, or distributing or offering this code or the app as part of a paid or commercial product or service, is not permitted without a commercial license and is copyright infringement. For a commercial license, email stephanie@klaussy.com.
 
+> [!WARNING]
+> **Klaussy is now Maussian.** Same app, new name: download it at [maussian.ai](https://maussian.ai). The command-line tools it runs moved to new PyPI names too: `klaussy-agents` is now [`mauss`](https://pypi.org/project/mauss/) and `klaussy-repo-conventions` is now [`maussian-repo-conventions`](https://pypi.org/project/maussian-repo-conventions/). The old names get no more releases.
+>
+> If the app's `klaussy` commands fail (repo setup, reviews, the commit gate), swap the old packages for the new ones. Uninstall first, since both names ship the same files and installing over the old one breaks it:
+>
+> ```bash
+> pipx uninstall klaussy-agents
+> pipx uninstall klaussy-repo-conventions
+> pipx install mauss
+> pipx install maussian-repo-conventions
+> ```
+>
+> Then check it with `klaussy --version`. `mauss` still installs the `klaussy` and `klaussy-hook` commands (plus `mauss` and `maus`), so the hooks and skills already in your repos keep working. If you installed with pip rather than pipx, run the same steps with `pip uninstall -y` and `pip install`.
+
 **The agent-first IDE that reviews its own code before you commit.**
 
 [![GitHub stars](https://img.shields.io/github/stars/steph-dove/klaussy-desktop?style=social)](https://github.com/steph-dove/klaussy-desktop/stargazers)
