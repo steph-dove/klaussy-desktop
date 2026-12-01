@@ -14,6 +14,7 @@ const { execFileP } = require('../util/exec');
 const { createCommitPusher } = require('../util/commit-pusher');
 const { getOrAskRepoConsent, applyWorktreePermissions } = require('../util/worktree-permissions');
 const { trustIfRepoAllowed } = require('../util/claude-trust');
+const { prepareAgentStart } = require('../util/agent-start');
 const {
   startImplementPty, writeImplementPty, resizeImplementPty, cancelImplementPty,
   getImplementSnapshot, getActiveImplementByWorktree, implementPtySessions,
@@ -97,6 +98,7 @@ ipcMain.handle('pr-review-implement-start', async (event, { requestId, mode, bod
   // Prefer an explicit agent from the split-button picker; otherwise follow the
   // agent of the task running on this PR's worktree (then the default).
   const implProvider = pickProvider(provider, agentForWorktree(ensured.worktreePath));
+  if (!(await prepareAgentStart(implProvider, ensured.worktreePath))) return { cancelled: true };
 
   // Implement runs get the repo's conventions/graph context too — fixes
   // should follow house rules, not generic style. (Provider-aware: claude in
@@ -178,6 +180,7 @@ ipcMain.handle('pr-review-implement-start', async (event, { requestId, mode, bod
     },
   });
   if (result.error) { implementSubscribers.delete(requestId); return { error: result.error }; }
+  if (result.cancelled) { implementSubscribers.delete(requestId); return { cancelled: true }; }
 
   // A surface going away just detaches it — the run keeps going. (No
   // cancel-on-destroy: that was the cause of runs vanishing on pop-out /
@@ -309,6 +312,10 @@ ipcMain.handle('pr-review-tchat-start', async (event, { provider } = {}) => {
   const chatKey = chatKeyFor(ensured.worktreePath);
   const dataChannel = `pr-review-tchat-data-${chatKey}`;
   const exitChannel = `pr-review-tchat-exit-${chatKey}`;
+  // Asked before subscribing, so a no has nothing to undo. Attaching to a running chat starts nothing.
+  if (!chatActiveForWorktree(ensured.worktreePath) && !(await prepareAgentStart(chatProvider, ensured.worktreePath))) {
+    return { cancelled: true };
+  }
   tchatSubs(chatKey).add(sender);
   sender.once('destroyed', () => {
     const set = tchatSubscribers.get(chatKey);

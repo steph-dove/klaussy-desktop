@@ -214,6 +214,7 @@ function fakeWebglAddon({ failLoad = false } = {}) {
   }
   WebglAddon.prototype.onContextLoss = function (fn) { this.lossHandlers.push(fn); };
   WebglAddon.prototype.dispose = function () { this.disposed = true; };
+  WebglAddon.prototype.clearTextureAtlas = function () { this.cleared = (this.cleared || 0) + 1; };
   const terminal = {
     element: {},
     addons: [],
@@ -290,6 +291,43 @@ test('attachWebgl: disposing the terminal disconnects the observer', () => {
     assert.equal(observers[0].disconnected, true);
     assert.equal(made[0].disposed, true);
   });
+});
+
+test('attachWebgl: glyphs drawn before the terminal fonts loaded are redrawn once they have', async () => {
+  const fake = fakeWebglAddon();
+  global.window.WebglAddon = fake.ns;
+  global.IntersectionObserver = FakeObserver;
+  observers = [];
+  try {
+    AppUtils.attachWebgl(fake.terminal);
+    setVisible(true);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(fake.made[0].cleared, 1);
+  } finally {
+    delete global.window.WebglAddon;
+    delete global.IntersectionObserver;
+  }
+});
+
+test('terminalFont: the icon font is the last fallback, whatever font is chosen, and never twice', () => {
+  assert.match(AppUtils.terminalFont(), /^'Geist Mono'.*, 'Symbols Nerd Font Mono'$/);
+  assert.equal(AppUtils.terminalFont('Menlo'), "Menlo, 'Symbols Nerd Font Mono'");
+  assert.equal(AppUtils.terminalFont("Menlo, 'Symbols Nerd Font Mono'"), "Menlo, 'Symbols Nerd Font Mono'");
+});
+
+test('useUnicode11: terminals use Unicode 11 widths, and no addon script is a no-op', () => {
+  const loaded = [];
+  const terminal = { unicode: { activeVersion: '6' }, loadAddon(a) { loaded.push(a); } };
+  function Unicode11Addon() {}
+  global.window.Unicode11Addon = { Unicode11Addon };
+  try {
+    AppUtils.useUnicode11(terminal);
+    assert.ok(loaded[0] instanceof Unicode11Addon);
+    assert.equal(terminal.unicode.activeVersion, '11');
+  } finally {
+    delete global.window.Unicode11Addon;
+  }
+  assert.doesNotThrow(() => AppUtils.useUnicode11({ loadAddon() { throw new Error('should not load'); } }));
 });
 
 test('attachWebgl: no addon script means no-op', () => {

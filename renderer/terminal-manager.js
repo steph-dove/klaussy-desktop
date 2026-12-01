@@ -13,6 +13,153 @@ window.TerminalManager = (function () {
     grid: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"/><rect x="9" y="9" width="5.5" height="5.5" rx="1"/></svg>'
   };
 
+  // Output means busy; an agent quiet this long is at its prompt, waiting on you.
+  var QUIET_MS = 2500;
+  // Output this soon after a keystroke or a resize is an echo or a redraw, not work.
+  var ECHO_MS = 300;
+  var STATUS_TEXT = { working: 'working', waiting: 'waiting for you', idle: '' };
+  function setPaneStatus(entry, status) {
+    if (!entry || entry.paneStatus === status) return;
+    entry.paneStatus = status;
+    var dot = entry.container.querySelector('.grid-dot');
+    if (dot) dot.dataset.status = status;
+    var text = entry.container.querySelector('.grid-label-status');
+    if (text) text.textContent = STATUS_TEXT[status];
+  }
+  function noteInput(entry) { if (entry) entry.lastInputAt = Date.now(); }
+  function noteOutput(entry) {
+    if (!entry || Date.now() - (entry.lastInputAt || 0) < ECHO_MS) return;
+    setPaneStatus(entry, 'working');
+    clearTimeout(entry.quietTimer);
+    entry.quietTimer = setTimeout(function () {
+      setPaneStatus(entry, entry.alive && entry.mode && entry.mode !== 'shell' ? 'waiting' : 'idle');
+    }, QUIET_MS);
+  }
+  function noteExit(entry) {
+    if (!entry) return;
+    clearTimeout(entry.quietTimer);
+    setPaneStatus(entry, 'idle');
+  }
+
+  // Falls back to the primary when the active sub is dead, since writes to a dead sub are discarded.
+  function writeToActive(id, text) {
+    var entry = tasks.get(id);
+    var activeSubId = entry ? entry.activeSubId : null;
+    if (activeSubId != null && entry) {
+      var sub = entry.subTerminals.find(function (s) { return s.subId === activeSubId; });
+      if (!sub || !sub.alive) activeSubId = null;
+    }
+    window.klaus.terminal.write(id, text, activeSubId);
+  }
+
+  // A browser drop or clipboard image has no path, so its bytes are saved to a temp file first.
+  // Resolves to the quoted paths written; `subId` picks the tab (null = primary, omitted = active).
+  async function insertFiles(id, files, subId) {
+    if (!id || !files || !files.length) return [];
+    var results = await Promise.all(files.map(window.AttachmentInput.pathForDropped));
+    var failed = results.filter(function (r) { return !r.path; });
+    if (failed.length && window.toast) window.toast.error(window.AttachmentInput.describeErrors(failed));
+    var paths = results.filter(function (r) { return r.path; }).map(function (r) { return window.AttachmentInput.quotePath(r.path); });
+    if (!paths.length || !tasks.has(id)) return [];
+    if (subId === undefined) writeToActive(id, paths.join(' ') + ' ');
+    else window.klaus.terminal.write(id, paths.join(' ') + ' ', subId);
+    return paths;
+  }
+
+  var PAPERCLIP = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M13.5 7.5l-5.6 5.6a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3l-6 6a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"></path></svg>';
+  var ADDED_MS = 6000;
+
+  // The bar under a pane: a button to attach files, and the drop target for the whole pane.
+  // Pane reordering drags carry no files, so they never light it up.
+  function buildAttachBar(container, id, name) {
+    var bar = document.createElement('div');
+    bar.className = 'pane-attach-bar';
+    bar.innerHTML = '<button type="button" class="pane-attach-btn">' + PAPERCLIP + '<span>Attach files</span></button>'
+      + '<span class="pane-attach-hint">or drop screenshots here</span>'
+      + '<span class="pane-attach-drop" aria-hidden="true">' + PAPERCLIP + '<span>Drop to attach</span></span>'
+      + '<span class="pane-attach-added" role="status"></span>'
+      + '<input type="file" multiple hidden>';
+    var btn = bar.querySelector('.pane-attach-btn');
+    var input = bar.querySelector('input');
+    var added = bar.querySelector('.pane-attach-added');
+    nameForTask(btn, function () { return 'Attach files to ' + name; });
+    var addedTimer = null;
+
+    async function attach(files) {
+      var paths = await attachToPane(id, files);
+      if (!paths.length) return;
+      var shown = paths.length === 1 ? paths[0].split(/[\\/]/).pop().replace(/^"|"$/g, '') : paths.length + ' files';
+      added.innerHTML = '';
+      added.appendChild(document.createElement('span')).textContent = 'Added ' + shown;
+      added.appendChild(document.createElement('span')).textContent = '\u00b7 press Enter to send';
+      bar.classList.add('has-added');
+      clearTimeout(addedTimer);
+      addedTimer = setTimeout(function () { bar.classList.remove('has-added'); added.innerHTML = ''; }, ADDED_MS);
+    }
+
+    btn.addEventListener('click', function () { input.click(); });
+    input.addEventListener('change', function () {
+      var files = input.files ? Array.from(input.files) : [];
+      input.value = ''; // lets the same file be chosen again
+      attach(files);
+    });
+    container.addEventListener('dragover', function (e) {
+      if (!window.AttachmentInput.draggingFiles(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+      bar.classList.add('is-dragging');
+    });
+    container.addEventListener('dragleave', function (e) {
+      if (!container.contains(e.relatedTarget)) bar.classList.remove('is-dragging');
+    });
+    container.addEventListener('drop', function (e) {
+      if (!window.AttachmentInput.draggingFiles(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      bar.classList.remove('is-dragging');
+      attach(Array.from(e.dataTransfer.files));
+    });
+    container.appendChild(bar);
+  }
+
+  // Leaves the paths in the prompt with the terminal focused, so Enter sends them.
+  async function attachToPane(id, files) {
+    var paths = await insertFiles(id, files);
+    var entry = tasks.get(id);
+    if (!paths.length || !entry) return paths;
+    var sub = entry.activeSubId != null
+      ? entry.subTerminals.find(function (x) { return x.subId === entry.activeSubId && x.alive; }) : null;
+    (sub || entry).terminal.focus();
+    return paths;
+  }
+
+  // Text pastes as text; with none on the clipboard, an image there goes in as a saved file.
+  async function pasteClipboard(id, subId) {
+    var fail = function (why) { if (window.toast) window.toast.error('Couldn’t paste: ' + why); };
+    var clip = navigator.clipboard;
+    if (!clip) return fail('this page can’t read the clipboard');
+    try {
+      var text = '';
+      try { text = await clip.readText(); } catch (_) { /* no text, or not allowed: look for an image */ }
+      if (text) return window.klaus.terminal.write(id, text, subId);
+      if (!clip.read) return;
+      var clipItems = await clip.read();
+      var found = [];
+      for (var i = 0; i < clipItems.length; i++) {
+        var type = clipItems[i].types.find(function (t) { return t.indexOf('image/') === 0; });
+        if (!type) continue;
+        var blob = await clipItems[i].getType(type);
+        var ext = (type.split('/')[1] || 'png').replace(/\+.*$/, '').replace(/^x-/, '');
+        found.push(new File([blob], 'pasted-image.' + ext, { type: type }));
+      }
+      if (found.length) await insertFiles(id, found, subId);
+    } catch (err) {
+      fail((err && err.message) || String(err));
+    }
+  }
+
   // Refit an xterm whenever its wrapper's box changes, via ResizeObserver
   // (fires after layout settles, unlike the old setTimeout guess). Skips
   // hidden/zero-size wrappers; returns a disconnect fn for cleanup.
@@ -48,7 +195,7 @@ window.TerminalManager = (function () {
     var terminal = new Terminal({
       cursorBlink: !AppUtils.prefersReducedMotion(),
       fontSize: AppState.currentFontSize,
-      fontFamily: AppState.savedPrefs.fontFamily || "'IBM Plex Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace",
+      fontFamily: AppUtils.terminalFont(AppState.savedPrefs.fontFamily),
       lineHeight: AppState.savedPrefs.lineHeight || 1.45,
       cursorStyle: AppState.savedPrefs.cursorStyle || 'block',
       scrollback: 10000,
@@ -62,6 +209,7 @@ window.TerminalManager = (function () {
 
     var fitAddon = new FitAddon.FitAddon();
     terminal.loadAddon(fitAddon);
+    AppUtils.useUnicode11(terminal);
 
     var SearchAddon = window.SearchAddon;
     var searchAddon = new SearchAddon.SearchAddon();
@@ -91,7 +239,8 @@ window.TerminalManager = (function () {
     nameSpan.title = worktreePath || '';
     nameSpan.innerHTML = '<span class="grid-dot ' + (task.alive !== false ? 'alive' : 'exited') + '" aria-hidden="true"></span>'
       + (repoName ? '<span class="grid-label-repo">' + escHtml(repoName) + '</span><span class="grid-label-sep">›</span>' : '')
-      + '<span class="grid-label-branch">' + escHtml(branchLabel) + '</span>';
+      + '<span class="grid-label-branch">' + escHtml(branchLabel) + '</span>'
+      + '<span class="grid-label-status"></span>';
 
     var actionsSpan = document.createElement('span');
     actionsSpan.className = 'grid-label-actions';
@@ -263,9 +412,7 @@ window.TerminalManager = (function () {
         // handler, but the native paste event still fires on the helper
         // textarea and pastes a second time. preventDefault kills that path.
         e.preventDefault();
-        navigator.clipboard.readText().then(function (text) {
-          if (text) window.klaus.terminal.write(id, text);
-        });
+        pasteClipboard(id, null);
         return false;
       }
       if (AppUtils.isAppShortcut(e, 'f')) { SearchBar.open(id); return false; }
@@ -277,46 +424,13 @@ window.TerminalManager = (function () {
       return !AppUtils.isAnyAppShortcut(e);
     });
 
-    // File drag-and-drop
-    container.addEventListener('dragover', function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      container.classList.add('drag-over');
-    });
-    container.addEventListener('dragleave', function (e) {
-      e.preventDefault();
-      container.classList.remove('drag-over');
-    });
-    container.addEventListener('drop', function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      container.classList.remove('drag-over');
-      var files = Array.from(e.dataTransfer.files);
-      if (files.length === 0) return;
-      // getPathForFile returns '' (or can throw) for files with no backing OS
-      // path — drop those rather than writing a blank/half-formed argument.
-      var paths = files.map(function (f) {
-        var p = '';
-        try { p = window.klaus.fs.getPathForFile(f) || ''; } catch (_err) { p = ''; }
-        return /\s/.test(p) ? '"' + p + '"' : p;
-      }).filter(Boolean).join(' ');
-      if (!paths) return;
-      // Route to the active sub-tab, not always the primary (drops bubble up
-      // from sub-wrappers to `container`). Fall back to the primary if the
-      // active sub isn't live, since writes to a dead sub are discarded.
-      var entry = tasks.get(id);
-      var activeSubId = entry ? entry.activeSubId : null;
-      if (activeSubId != null && entry) {
-        var sub = entry.subTerminals.find(function (s) { return s.subId === activeSubId; });
-        if (!sub || !sub.alive) activeSubId = null;
-      }
-      window.klaus.terminal.write(id, paths, activeSubId);
-    });
+    buildAttachBar(container, id, name);
 
     // Wire up I/O
     var cleanup = [];
     var removeDataListener = window.klaus.terminal.onData(id, function (data) {
       terminal.write(data);
+      noteOutput(tasks.get(id));
       if (window.DevLoopPanel && window.DevLoopPanel.feedTerminalData) {
         window.DevLoopPanel.feedTerminalData(id, data);
       }
@@ -330,13 +444,16 @@ window.TerminalManager = (function () {
       var t = tasks.get(id);
       if (!t) return;
       t.alive = false;
+      noteExit(t);
       Sidebar.updateItem(id);
     });
     cleanup.push(removeExitListener);
 
     terminal.onData(function (data) {
+      noteInput(tasks.get(id));
       window.klaus.terminal.write(id, data);
     });
+    terminal.onResize(function () { noteInput(tasks.get(id)); });
 
     // Right-click context menu
     container.addEventListener('contextmenu', function (e) {
@@ -379,17 +496,17 @@ window.TerminalManager = (function () {
     subTabBar.innerHTML =
       '<button class="sub-tab active" aria-current="true" data-sub-id="0"><span class="sub-tab-label">Primary</span></button>' +
       '<span class="sub-tab-add-wrap"><button class="sub-tab-add" title="Add a tab (pick an agent or shell)" aria-label="Add a tab">+</button></span>';
-    container.insertBefore(subTabBar, label.nextSibling);
+    label.insertBefore(subTabBar, actionsSpan);
     updatePrimaryAgentTab(taskEntry);
     nameForTask(subTabBar.querySelector('.sub-tab-add'), function () { return 'Add a tab to ' + task.name; });
 
     var quickChips = document.createElement('div');
     quickChips.className = 'terminal-quick-chips';
     quickChips.innerHTML =
-      '<button type="button" class="quick-chip quick-chip-featured" data-action="rest-of-the-owl" title="🦉 Full Dev Loop (Rest of the Owl): Plan ➔ Code ➔ Review ➔ QA &amp; Video ➔ Create PR ➔ Pull &amp; Resolve Feedback ➔ Pull &amp; Fix CI ➔ Notify when Green">🦉 Full Dev Loop</button>' +
-      '<button type="button" class="quick-chip" data-action="plan" title="Plan and implement a task">📋 Plan</button>' +
-      '<button type="button" class="quick-chip" data-action="debug" title="Debug and fix an issue">🐞 Debug</button>' +
-      '<button type="button" class="quick-chip" data-action="review" title="Review working diff">🔍 Review</button>';
+      '<button type="button" class="quick-chip quick-chip-featured" data-action="rest-of-the-owl" title="🦉 Full Dev Loop (Rest of the Owl): Plan ➔ Code ➔ Review ➔ QA &amp; Video ➔ Create PR ➔ Pull &amp; Resolve Feedback ➔ Pull &amp; Fix CI ➔ Notify when Green"><span aria-hidden="true">🦉</span> <span class="quick-chip-text">Full Dev Loop</span></button>' +
+      '<button type="button" class="quick-chip" data-action="plan" title="Plan and implement a task"><span aria-hidden="true">📋</span> <span class="quick-chip-text">Plan</span></button>' +
+      '<button type="button" class="quick-chip" data-action="debug" title="Debug and fix an issue"><span aria-hidden="true">🐞</span> <span class="quick-chip-text">Debug</span></button>' +
+      '<button type="button" class="quick-chip" data-action="review" title="Review working diff"><span aria-hidden="true">🔍</span> <span class="quick-chip-text">Review</span></button>';
     quickChips.querySelectorAll('.quick-chip').forEach(function (chip) {
       var visible = chip.textContent.replace(/^\S+\s+/, '');
       nameForTask(chip, function () { return visible + ' on ' + task.name; });
@@ -402,7 +519,7 @@ window.TerminalManager = (function () {
         window.ActionModal.run(id, action);
       }
     });
-    container.insertBefore(quickChips, subTabBar.nextSibling);
+    label.insertBefore(quickChips, actionsSpan);
 
     // A rebuilt container starts with no dots.
     if (window.DevLoopPanel && window.DevLoopPanel.getState && window.DevLoopPanel.getState(id)) {
@@ -502,6 +619,10 @@ window.TerminalManager = (function () {
     if (tasks.size >= 3) setLayout('grid');
     else if (tasks.size === 2) setLayout('columns');
     switchToTask(id);
+    // Tabs still running in main (a reloaded browser tab, a new window) attach rather than spawn.
+    (task.subTerminals || []).forEach(function (s) {
+      addSubTerminalTab(taskEntry, s.subId, s.label, s.mode, s.mode !== 'shell');
+    });
     // Sub-tabs need this task's tab bar, so they can't be reopened any earlier.
     if (task.subAgentsToReopen && task.subAgentsToReopen.length) {
       reopenSubAgents(id, task.subAgentsToReopen);
@@ -643,7 +764,7 @@ window.TerminalManager = (function () {
     var subTerminal = new Terminal({
       cursorBlink: !AppUtils.prefersReducedMotion(),
       fontSize: AppState.currentFontSize,
-      fontFamily: AppState.savedPrefs.fontFamily || "'IBM Plex Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace",
+      fontFamily: AppUtils.terminalFont(AppState.savedPrefs.fontFamily),
       lineHeight: AppState.savedPrefs.lineHeight || 1.45,
       cursorStyle: AppState.savedPrefs.cursorStyle || 'block',
       scrollback: 10000,
@@ -655,6 +776,7 @@ window.TerminalManager = (function () {
 
     var subFitAddon = new FitAddon.FitAddon();
     subTerminal.loadAddon(subFitAddon);
+    AppUtils.useUnicode11(subTerminal);
 
     var subWrapper = document.createElement('div');
     subWrapper.className = 'sub-terminal-wrapper';
@@ -682,6 +804,7 @@ window.TerminalManager = (function () {
     var subCleanup = [];
     var removeData = window.klaus.terminal.onSubData(id, subId, function (data) {
       subTerminal.write(data);
+      noteOutput(taskEntry);
     });
     subCleanup.push(removeData);
 
@@ -691,7 +814,9 @@ window.TerminalManager = (function () {
     });
     subCleanup.push(removeExit);
 
+    subTerminal.onResize(function () { noteInput(taskEntry); });
     subTerminal.onData(function (data) {
+      noteInput(taskEntry);
       window.klaus.terminal.write(id, data, subId);
     });
 
@@ -713,9 +838,7 @@ window.TerminalManager = (function () {
         // See the main-terminal paste handler for why preventDefault is
         // required in addition to returning false.
         e.preventDefault();
-        navigator.clipboard.readText().then(function (text) {
-          if (text) window.klaus.terminal.write(id, text, subId);
-        });
+        pasteClipboard(id, subId);
         return false;
       }
       if (AppUtils.isClearShortcut(e)) { subTerminal.clear(); return false; }
@@ -1024,6 +1147,7 @@ window.TerminalManager = (function () {
     task.cleanup = [];
     var removeDataListener = window.klaus.terminal.onData(id, function (data) {
       task.terminal.write(data);
+      noteOutput(task);
       if (window.DevLoopPanel && window.DevLoopPanel.feedTerminalData) {
         window.DevLoopPanel.feedTerminalData(id, data);
       }
@@ -1036,6 +1160,7 @@ window.TerminalManager = (function () {
       var t = tasks.get(id);
       if (!t) return;
       t.alive = false;
+      noteExit(t);
       Sidebar.updateItem(id);
     });
     task.cleanup.push(removeExitListener);
@@ -1047,6 +1172,7 @@ window.TerminalManager = (function () {
     var task = tasks.get(id);
     if (!task) return;
     task.cleanup.forEach(function (fn) { fn(); });
+    clearTimeout(task.quietTimer);
     if (task.disconnectResize) task.disconnectResize();
     task.terminal.dispose();
     task.container.remove();

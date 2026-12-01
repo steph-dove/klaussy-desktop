@@ -65,7 +65,7 @@
   --mouse-glow-alpha: 0.6;
   --topbar-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
   --font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'IBM Plex Mono', 'SF Mono', 'Fira Code', Menlo, monospace;
+  --font-mono: 'Geist Mono', 'IBM Plex Mono', 'SF Mono', 'Fira Code', Menlo, monospace;
 }
 
 /* ---- Unified primitives ---- */
@@ -3500,45 +3500,24 @@ body.task-branchless #ahead-behind {
   transform: translate(-50%, -50%);
 }
 
-/* --- GitHub account switcher in the top bar (account-switcher.js) --- */
-.topbar-account {
+#btn-prefs { position: relative; }
+#btn-prefs.is-warning::after {
+  content: '';
   position: absolute;
-  top: 0;
-  right: 12px;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  -webkit-app-region: no-drag;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
 }
-body:not(.custom-titlebar) .topbar-account { display: none; }
-.topbar-account-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 13px;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  background: color-mix(in srgb, currentColor 10%, transparent);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-}
-body.has-window-color .topbar-account-btn { color: var(--window-color-text, var(--text)); }
-.topbar-account-btn:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
-.topbar-account-btn:focus-visible { outline: 2px solid var(--accent, #79b8ff); outline-offset: 2px; }
-.topbar-account-btn.is-warning { border-color: var(--warning); }
-.topbar-account-warn { color: var(--warning); }
-.topbar-account-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topbar-account-menu {
-  position: absolute;
-  top: 34px;
-  right: 0;
+.settings-menu-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-menu {
+  position: fixed;
   min-width: 240px;
+  max-width: 340px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   padding: 6px;
   background: var(--sidebar-bg, #151823);
   color: var(--text);
@@ -3547,8 +3526,8 @@ body.has-window-color .topbar-account-btn { color: var(--window-color-text, var(
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
   z-index: 1001;
 }
-.topbar-account-head { padding: 6px 10px 4px; font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
-.topbar-account-item {
+.settings-menu-head { padding: 6px 10px 4px; font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
+.settings-menu-item {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3564,12 +3543,11 @@ body.has-window-color .topbar-account-btn { color: var(--window-color-text, var(
   text-align: left;
   cursor: pointer;
 }
-.topbar-account-item:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
-.topbar-account-item:focus-visible { background: color-mix(in srgb, var(--text) 10%, transparent); outline: 2px solid var(--accent, #79b8ff); outline-offset: -2px; }
-.topbar-account-check { width: 14px; color: var(--accent, #79b8ff); }
-.topbar-account-note { margin-left: auto; font-size: 11px; color: var(--warning); }
-.topbar-account-sep { height: 1px; margin: 6px 4px; background: var(--border); }
-.topbar-settings-btn { width: 26px; padding: 0; justify-content: center; }
-.topbar-account-item[aria-disabled="true"] { cursor: default; color: var(--text-dim); }
-.topbar-account-env { padding: 6px 10px 2px; font-size: 12px; line-height: 1.4; color: var(--text-dim); max-width: 300px; }
-.topbar-account-env-cmd { margin: 4px 10px 6px; padding: 6px 8px; border-radius: 6px; background: var(--bg); font-family: var(--mono, ui-monospace, monospace); font-size: 11px; word-break: break-all; user-select: all; }
+.settings-menu-item:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.settings-menu-item:focus-visible { background: color-mix(in srgb, var(--text) 10%, transparent); outline: 2px solid var(--accent, #79b8ff); outline-offset: -2px; }
+.settings-menu-check { width: 14px; color: var(--accent, #79b8ff); }
+.settings-menu-note { margin-left: auto; font-size: 11px; color: var(--warning); }
+.settings-menu-sep { height: 1px; margin: 6px 4px; background: var(--border); }
+.settings-menu-item[aria-disabled="true"] { cursor: default; color: var(--text-dim); }
+.settings-menu-env { padding: 6px 10px 2px; font-size: 12px; line-height: 1.4; color: var(--text-dim); max-width: 300px; }
+.settings-menu-env-cmd { margin: 4px 10px 6px; padding: 6px 8px; border-radius: 6px; background: var(--bg); font-family: var(--mono, ui-monospace, monospace); font-size: 11px; word-break: break-all; user-select: all; }

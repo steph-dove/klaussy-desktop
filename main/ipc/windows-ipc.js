@@ -9,6 +9,7 @@ const { execFileSync } = require('child_process');
 const { app, ipcMain, BrowserWindow, nativeTheme } = require('electron');
 const { loadConfig, saveConfig, getNemesisConfig, getNemesisProfiles, getNemesisProfile, getNotificationConfig } = require('../util/config');
 const { getLogBuffer } = require('../util/logging');
+const { terminalFontFamily } = require('../util/terminal-font');
 const { allWindows, hardenWindow, getMainWindow } = require('../state/windows');
 const { startAutoFetch } = require('../state/ci-poll');
 const { allProviders, getProvider, binFor, installCommandFor, docsUrlFor, authMetaFor } = require('../state/ai-providers');
@@ -246,7 +247,7 @@ function kimiBashGranted() {
 ipcMain.handle('get-preferences', () => {
   const config = loadConfig();
   return {
-    fontFamily: config.fontFamily || "'IBM Plex Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace",
+    fontFamily: terminalFontFamily(config.fontFamily),
     fontSize: config.fontSize || 13,
     lineHeight: config.lineHeight || 1.2,
     cursorStyle: config.cursorStyle || 'block',

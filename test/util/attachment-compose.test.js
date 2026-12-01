@@ -95,3 +95,29 @@ test('a path the writer placed inline is not repeated', () => {
   const text = 'Current:\n' + SHOT;
   assert.equal(composeSubmission(text, [{ path: SHOT }]), text);
 });
+
+// ---- pathForDropped: what a terminal drop, the attach strip and a pasted
+// screenshot all go through ----------------------------------------------------
+
+const { pathForDropped } = global.window.AttachmentInput;
+const fakeFile = (name, bytes = [1, 2, 3]) => ({ name, arrayBuffer: async () => new Uint8Array(bytes).buffer });
+
+test('a desktop drop keeps the file where it is', async () => {
+  global.window.klaus = { fs: { getPathForFile: () => SHOT, saveAttachment: () => assert.fail('nothing to save') } };
+  assert.deepEqual(await pathForDropped(fakeFile('shot.png')), { name: 'shot.png', path: SHOT });
+});
+
+test('a browser drop has no path, so its bytes are saved and that path used', async () => {
+  const saved = [];
+  global.window.klaus = { fs: {
+    getPathForFile: () => '',
+    saveAttachment: async (name, data) => { saved.push([name, Array.from(data)]); return { ok: true, path: '/tmp/x/' + name }; },
+  } };
+  assert.deepEqual(await pathForDropped(fakeFile('Screenshot 1.png')), { name: 'Screenshot 1.png', path: '/tmp/x/Screenshot 1.png' });
+  assert.deepEqual(saved, [['Screenshot 1.png', [1, 2, 3]]]);
+});
+
+test('a save that fails says why', async () => {
+  global.window.klaus = { fs: { getPathForFile: () => '', saveAttachment: async () => ({ error: 'attachment is larger than 40MB' }) } };
+  assert.deepEqual(await pathForDropped(fakeFile('big.mov')), { name: 'big.mov', error: 'attachment is larger than 40MB' });
+});

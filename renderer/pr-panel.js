@@ -259,7 +259,8 @@ window.PRPanel = (function () {
       + '</div>'
     + '</div>';
     prInfoEl.querySelector('.pr-access-switch').addEventListener('click', function () {
-      window.Dialogs.showGhAccounts({ onChange: function () { loadPR(); } });
+      // The dialog fires maussian:forge-account-changed, which reloads below.
+      window.Dialogs.showGhAccounts();
     });
     prInfoEl.querySelector('.pr-access-login').addEventListener('click', function () {
       window.Dialogs.showGhLogin({ onSuccess: function () { loadPR(); } });
@@ -267,9 +268,8 @@ window.PRPanel = (function () {
     prInfoEl.querySelector('.pr-access-retry').addEventListener('click', function () { loadPR(); });
   }
 
-  // Switching account from the top bar (account-switcher.js) retries a PR
-  // that failed for access, rather than leaving the error up.
-  window.addEventListener('maussian:gh-account-changed', function () {
+  // A PR that failed for access may load under the new account.
+  window.addEventListener('maussian:forge-account-changed', function () {
     if (prInfoEl && prInfoEl.querySelector('.pr-access-error')) loadPR();
   });
 

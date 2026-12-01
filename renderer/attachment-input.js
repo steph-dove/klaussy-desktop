@@ -253,6 +253,8 @@ window.AttachmentInput = (function () {
 
   return {
     create: create,
+    pathForDropped: pathForDropped,
+    draggingFiles: draggingFiles,
     composeSubmission: composeSubmission,
     describeErrors: describeErrors,
     quotePath: quotePath,

@@ -16,8 +16,8 @@ function makeDom() {
   const listeners = { window: {}, document: {} };
   function element(tag) {
     const e = {
-      tag, children: [], attrs: {}, style: { props: {}, setProperty(k, v) { this.props[k] = v; }, removeProperty(k) { delete this.props[k]; } },
-      parent: null, handlers: {}, type: '',
+      tag, children: [], attrs: {}, style: {},
+      parent: null, handlers: {}, type: '', title: '',
       classes: new Set(),
       get className() { return [...this.classes].join(' '); },
       set className(v) { this.classes = new Set(String(v).split(/\s+/).filter(Boolean)); },
@@ -41,19 +41,21 @@ function makeDom() {
   }
   const html = element('html');
   const body = element('body');
-  const bar = element('div');
-  bar.attrs.id = 'window-color-bar';
-  body.appendChild(bar);
+  const button = element('button');
+  const sidebar = element('div');
+  sidebar.appendChild(button);
+  body.appendChild(sidebar);
+  const ids = { 'btn-prefs': button, sidebar };
   const document = {
     body, documentElement: html,
-    getElementById: (id) => (id === 'window-color-bar' ? bar : null),
+    getElementById: (id) => ids[id] || null,
     createElement: element,
     createElementNS: (_ns, tag) => element(tag),
     addEventListener: (t, fn) => { listeners.document[t] = fn; },
     removeEventListener: (t) => { delete listeners.document[t]; },
     get activeElement() { return focused; },
   };
-  return { document, body, bar, html, listeners };
+  return { document, body, button, html, listeners };
 }
 
 function run(src, dom, klaus, extra = {}) {
@@ -70,62 +72,57 @@ function run(src, dom, klaus, extra = {}) {
   return { sandbox, events };
 }
 
-// ---- window-color.js: text that reads on the window color -------------------
+// ---- window-color.js: where the top bar is ------------------------------------
 
-function textFor(color) {
+function titlebarFor(platform, browser) {
   const dom = makeDom();
-  let apply;
-  run(COLOR, dom, { ui: { platform: 'darwin', getWindowColor: () => ({ then: (fn) => { apply = fn; return { catch() {} }; } }), onWindowColorChanged() {} } });
-  apply(color);
-  return dom.html.style.props['--window-color-text'];
+  run(COLOR, dom, { ui: { platform, getWindowColor: () => Promise.resolve(null), onWindowColorChanged() {} } },
+    browser ? { __maussianProcess: {} } : {});
+  return dom.body.classList.contains('custom-titlebar');
 }
 
-test('text on the window color is dark on light colors and light on dark ones', () => {
-  assert.strictEqual(textFor('#6a28d9'), '#ffffff', 'purple');
-  assert.strictEqual(textFor('#ffd400'), '#0b0f19', 'yellow');
-  assert.strictEqual(textFor('#fff'), '#0b0f19', '3-digit white');
-  assert.strictEqual(textFor('#000'), '#ffffff', '3-digit black');
-  // The flip point (luminance 0.18) falls between these two greys.
-  assert.strictEqual(textFor('#757575'), '#ffffff', 'luminance 0.178');
-  assert.strictEqual(textFor('#767676'), '#0b0f19', 'luminance 0.181');
-  assert.strictEqual(textFor('rgb(1,2,3)'), '#ffffff', 'not hex: light');
+test('only the macOS desktop app has a top bar; a browser tab never does, whatever the helper runs on', () => {
+  assert.strictEqual(titlebarFor('darwin', false), true);
+  assert.strictEqual(titlebarFor('win32', false), false);
+  assert.strictEqual(titlebarFor('darwin', true), false);
+  assert.strictEqual(titlebarFor('linux', true), false);
 });
 
-test('the browser gets the top bar on any OS; the desktop app only on macOS', () => {
-  const win = makeDom();
-  run(COLOR, win, { ui: { platform: 'win32', getWindowColor: () => Promise.resolve(null), onWindowColorChanged() {} } }, { __maussianProcess: {} });
-  assert.ok(win.body.classList.contains('custom-titlebar'));
-  const desktop = makeDom();
-  run(COLOR, desktop, { ui: { platform: 'win32', getWindowColor: () => Promise.resolve(null), onWindowColorChanged() {} } });
-  assert.ok(!desktop.body.classList.contains('custom-titlebar'));
-});
+// ---- account-switcher.js --------------------------------------------------------
 
-// ---- account-switcher.js ------------------------------------------------------
-
-function switcher({ accounts, titlebar = true, switchResult, onSwitch, envToken, browser = false, slowList = false } = {}) {
-  const dom = makeDom();
-  if (titlebar) dom.body.classList.add('custom-titlebar');
-  const state = { accounts: accounts.map((a) => ({ ...a })), reads: 0, switched: [], logins: [] };
-  const klaus = {
-    gh: {
-      listAccounts: async () => {
-        state.reads++;
-        if (slowList) await new Promise((r) => setTimeout(r, 30));
-        const r = { accounts: state.accounts.map((a) => ({ ...a })) };
-        if (envToken !== undefined) r.envToken = envToken;
-        return r;
-      },
-      switchAccount: async (u) => {
-        state.switched.push(u);
-        if (onSwitch) return onSwitch(u, state);
-        state.accounts.forEach((a) => { a.active = a.username === u; });
-        return switchResult || { ok: true };
-      },
+function forgeApi(list, state, key, onSwitch) {
+  return {
+    listAccounts: async () => {
+      state.reads[key] = (state.reads[key] || 0) + 1;
+      if (state.slow) await new Promise((r) => setTimeout(r, 30));
+      if (state.cliErrors && state.cliErrors[key]) return { accounts: [], error: state.cliErrors[key] };
+      const r = { accounts: state[key].map((a) => ({ ...a })) };
+      if (key === 'gh' && state.envToken !== undefined) r.envToken = state.envToken;
+      return r;
+    },
+    switchAccount: async (...args) => {
+      state.switched.push([key, ...args]);
+      if (onSwitch) return onSwitch(args, state);
+      state[key].forEach((a) => { a.active = (a.id || a.username) === args[0]; });
+      return { ok: true };
     },
   };
-  const toasts = [];
+}
+
+function switcher({ gh = [], glab, bitbucket, azure, onSwitch = {}, envToken, browser = false, slow = false } = {}) {
+  const dom = makeDom();
+  const state = { gh: gh.map((a) => ({ ...a })), glab: (glab || []).map((a) => ({ ...a })),
+    bitbucket: (bitbucket || []).map((a) => ({ ...a })), azure: (azure || []).map((a) => ({ ...a })),
+    reads: {}, switched: [], logins: [], envToken, slow };
   const calls = [];
-  klaus.ui = { openPreferences: () => calls.push('preferences') };
+  const klaus = {
+    gh: forgeApi(gh, state, 'gh', onSwitch.gh),
+    ui: { openPreferences: () => calls.push('preferences') },
+  };
+  if (glab) klaus.glab = forgeApi(glab, state, 'glab', onSwitch.glab);
+  if (bitbucket) klaus.bitbucket = forgeApi(bitbucket, state, 'bitbucket', onSwitch.bitbucket);
+  if (azure) klaus.azure = forgeApi(azure, state, 'azure', onSwitch.azure);
+  const toasts = [];
   const { events } = run(SWITCHER, dom, klaus, {
     Dialogs: {
       showGhLogin: (o) => state.logins.push(o), showGhAccounts: () => calls.push('accounts'),
@@ -140,82 +137,166 @@ function switcher({ accounts, titlebar = true, switchResult, onSwitch, envToken,
     A11y: { announce() {} },
     ...(browser ? { __maussianProcess: {} } : {}),
   });
-  const wrap = dom.bar.children[0];
-  const settings = wrap && wrap.children[0];
-  const button = wrap && wrap.children[1];
-  const menu = () => wrap.children.find((c) => c.classes.has('topbar-account-menu'));
+  const menus = () => dom.body.children.filter((c) => c.classes.has('settings-menu'));
+  const menu = () => menus()[0];
   const menuItems = () => (menu() ? menu().children.filter((c) => c.tag === 'button') : []);
-  return { dom, state, events, toasts, wrap, button, settings, menu, menuItems, calls };
+  const item = (re) => menuItems().find((i) => re.test(i.textContent));
+  const heads = () => menu().children.filter((c) => c.classes.has('settings-menu-head')).map((c) => c.textContent);
+  const open = async () => { dom.button.click(); await flush(); };
+  return { dom, state, events, toasts, button: dom.button, menu, menus, menuItems, item, heads, open, calls };
 }
 
 const TWO = [{ username: 'steph-dove', active: true, valid: true }, { username: 'stephanie913', active: false, valid: true }];
+const SETTINGS = ['Preferences…', 'Theme…', 'Setup check…', 'MCP servers…',
+  'Keyboard shortcuts', 'How to use Maussian', 'Logs', 'About Maussian'];
 
-test('the pill shows the active account, and a ⚠ when its token expired', async () => {
-  let s = switcher({ accounts: TWO });
+test('the gear names the GitHub account in use, and flags a signed-out one', async () => {
+  let s = switcher({ gh: TWO });
   await flush();
-  assert.match(s.button.textContent, /@steph-dove/);
+  assert.match(s.button.getAttribute('aria-label'), /GitHub: steph-dove/);
   assert.ok(!s.button.classes.has('is-warning'));
-  s = switcher({ accounts: [{ username: 'old', active: true, valid: false }] });
+  s = switcher({ gh: [{ username: 'old', active: true, valid: false }] });
   await flush();
-  assert.match(s.button.textContent, /⚠.*@old · signed out/);
-  assert.match(s.button.getAttribute('aria-label'), /signed out/);
+  assert.ok(s.button.classes.has('is-warning'));
+  assert.match(s.button.getAttribute('aria-label'), /GitHub account old is signed out/);
+  assert.match(s.button.title, /signed out/);
 });
 
-test('nothing at all where the top bar isn’t shown: no pill, no gh calls', async () => {
-  const s = switcher({ accounts: TWO, titlebar: false });
-  await flush();
-  assert.strictEqual(s.dom.bar.children.length, 0);
-  assert.strictEqual(s.state.reads, 0);
+test('the menu has every forge with accounts, then the settings a browser tab has no app menu for', async () => {
+  const s = switcher({
+    gh: TWO,
+    glab: [{ username: 'gl-me', hostname: 'gitlab.example.com', active: true }],
+    bitbucket: [],
+    azure: [{ id: 'az1', user: 'Steph', active: true }],
+  });
+  await s.open();
+  assert.deepStrictEqual(s.heads(), ['GitHub', 'GitLab', 'Azure DevOps'], 'no Bitbucket heading with no accounts');
+  const labels = s.menuItems().map((i) => i.textContent);
+  assert.deepStrictEqual(labels.slice(-SETTINGS.length), SETTINGS);
+  assert.ok(labels.includes('✓gl-me (gitlab.example.com)'));
+  assert.ok(labels.includes('Git accounts (add, remove, other forges)…'));
+  assert.ok(s.menu().children.some((c) => c.attrs.role === 'separator'));
 });
 
-test('switching changes the pill from a fresh read and says so with an event', async () => {
-  const s = switcher({ accounts: TWO });
-  await flush();
-  s.button.click();
-  await flush();
-  const other = s.menuItems().find((i) => /stephanie913/.test(i.textContent));
-  other.click();
-  await flush();
-  assert.deepStrictEqual(s.state.switched, ['stephanie913']);
-  assert.match(s.button.textContent, /@stephanie913/);
-  assert.strictEqual(s.events.at(-1).type, 'maussian:gh-account-changed');
-  assert.strictEqual(s.events.at(-1).detail.username, 'stephanie913');
+test('every settings item works, and a failing one says so', async () => {
+  const s = switcher({ gh: TWO });
+  for (const label of SETTINGS) {
+    await s.open();
+    s.menuItems().find((i) => i.textContent === label).click();
+  }
+  await s.open();
+  s.item(/^Git accounts/).click();
+  assert.deepStrictEqual(s.calls, ['preferences', 'theme', 'setup', 'mcp', 'shortcuts', 'howto', 'about', 'accounts']);
+  assert.match(s.toasts[0], /log viewer broke/);
 });
 
-test('a switch that throws says so instead of failing silently', async () => {
-  const s = switcher({ accounts: TWO, onSwitch: () => { throw new Error('ipc gone'); } });
+test('with no GitHub account the menu offers to sign in', async () => {
+  const s = switcher({ gh: [] });
+  await s.open();
+  s.item(/^Sign in to GitHub/).click();
+  assert.strictEqual(s.state.logins.length, 1);
+});
+
+test('switching GitHub rereads and says so with a forge event', async () => {
+  const s = switcher({ gh: TWO });
+  await s.open();
+  s.item(/stephanie913/).click();
   await flush();
-  s.button.click();
+  assert.deepStrictEqual(s.state.switched, [['gh', 'stephanie913']]);
+  assert.match(s.button.getAttribute('aria-label'), /GitHub: stephanie913/);
+  const e = s.events.at(-1);
+  assert.strictEqual(e.type, 'maussian:forge-account-changed');
+  assert.deepStrictEqual({ ...e.detail }, { forge: 'github', username: 'stephanie913', from: 'settings-menu' });
+});
+
+test('switching GitLab, Bitbucket and Azure passes what each needs and names the forge', async () => {
+  const s = switcher({
+    gh: TWO,
+    glab: [{ username: 'a', hostname: 'gitlab.com', active: true }, { username: 'b', active: false }],
+    bitbucket: [{ username: 'c', active: true }, { username: 'd', hostname: 'bb.example.com', active: false }],
+    azure: [{ id: 'az1', user: 'E', active: true }, { id: 'az2', user: 'F', active: false }],
+  });
+  await s.open();
+  s.item(/^b$/).click();
   await flush();
-  s.menuItems().find((i) => /stephanie913/.test(i.textContent)).click();
+  await s.open();
+  s.item(/^d \(bb\.example\.com\)$/).click();
   await flush();
-  assert.match(s.toasts[0], /Couldn’t switch to stephanie913: ipc gone/);
+  await s.open();
+  s.item(/^F$/).click();
+  await flush();
+  assert.deepStrictEqual(s.state.switched, [
+    ['glab', 'b', 'gitlab.com'], ['bitbucket', 'd', 'bb.example.com'], ['azure', 'az2']]);
+  assert.deepStrictEqual(s.events.map((e) => e.detail.forge), ['gitlab', 'bitbucket', 'azure']);
+  assert.strictEqual(s.events.at(-1).detail.username, 'F');
+});
+
+test('a failed switch names the forge; Azure’s ok:false counts as a failure', async () => {
+  const s = switcher({
+    gh: TWO,
+    azure: [{ id: 'az1', user: 'E', active: true }, { id: 'az2', user: 'F', active: false }],
+    onSwitch: { gh: () => { throw new Error('ipc gone'); }, azure: () => ({ ok: false }) },
+  });
+  await s.open();
+  s.item(/stephanie913/).click();
+  await flush();
+  await s.open();
+  s.item(/^F$/).click();
+  await flush();
+  assert.match(s.toasts[0], /Couldn’t switch to stephanie913 on GitHub: ipc gone/);
+  assert.match(s.toasts[1], /Couldn’t switch to F on Azure DevOps: account not found/);
   assert.strictEqual(s.events.length, 0);
 });
 
-test('an account whose token expired is signed in, then made active only if that’s who signed in', async () => {
-  const s = switcher({ accounts: [{ username: 'a', active: true, valid: true }, { username: 'b', active: false, valid: false }] });
-  await flush();
-  s.button.click();
-  await flush();
+test('a signed-out account signs in instead of switching: GitHub here, other forges in Git accounts', async () => {
+  const s = switcher({
+    gh: [{ username: 'a', active: true, valid: true }, { username: 'b', active: false, valid: false }],
+    glab: [{ username: 'g', active: false, valid: false }],
+  });
+  await s.open();
   s.menuItems().find((i) => i.children.some((c) => c.textContent === 'b')).click();
   await flush();
   assert.strictEqual(s.state.switched.length, 0, 'no switch into a broken account');
   assert.strictEqual(s.state.logins.length, 1);
   // They signed in as b: it's valid now, and gh made it active.
-  s.state.accounts = [{ username: 'a', active: false, valid: true }, { username: 'b', active: true, valid: true }];
+  s.state.gh = [{ username: 'a', active: false, valid: true }, { username: 'b', active: true, valid: true }];
   s.state.logins[0].onSuccess();
   await flush();
   assert.strictEqual(s.events.at(-1).detail.username, 'b');
+  await s.open();
+  s.menuItems().find((i) => i.children.some((c) => c.textContent === 'g')).click();
+  assert.deepStrictEqual(s.calls, ['accounts']);
 });
 
-test('one menu even when clicked twice while the list loads; keys move and close it', async () => {
-  const s = switcher({ accounts: TWO });
+test('gh asking for a login on switch opens the sign-in', async () => {
+  const s = switcher({ gh: TWO, onSwitch: { gh: () => ({ needsLogin: true }) } });
+  await s.open();
+  s.item(/stephanie913/).click();
+  await flush();
+  assert.strictEqual(s.state.logins.length, 1);
+  assert.strictEqual(s.toasts.length, 0);
+});
+
+test('a change from the Git accounts dialog rereads; the menu’s own event doesn’t loop', async () => {
+  const s = switcher({ gh: TWO });
+  await flush();
+  const before = s.state.reads.gh;
+  s.dom.listeners.window['maussian:forge-account-changed']({ detail: { forge: 'gitlab', from: 'git-accounts' } });
+  await flush();
+  assert.strictEqual(s.state.reads.gh, before + 1);
+  s.dom.listeners.window['maussian:forge-account-changed']({ detail: { forge: 'github', from: 'settings-menu' } });
+  await flush();
+  assert.strictEqual(s.state.reads.gh, before + 1);
+});
+
+test('one menu even when clicked twice while it loads; keys move and close it', async () => {
+  const s = switcher({ gh: TWO, slow: true });
   await flush();
   s.button.click();
   s.button.click();
+  await new Promise((r) => setTimeout(r, 80));
   await flush();
-  assert.strictEqual(s.wrap.children.filter((c) => c.classes.has('topbar-account-menu')).length, 1);
+  assert.strictEqual(s.menus().length, 1);
   const keys = s.menu().handlers.keydown;
   const press = (key) => keys({ key, preventDefault() {} });
   const items = s.menuItems();
@@ -229,89 +310,93 @@ test('one menu even when clicked twice while the list loads; keys move and close
   assert.strictEqual(s.dom.document.activeElement, items.at(-1));
   press('Tab');
   assert.strictEqual(s.menu(), undefined);
-  assert.strictEqual(s.dom.document.activeElement, s.button, 'focus back on the pill');
+  assert.strictEqual(s.dom.document.activeElement, s.button, 'focus back on the gear');
+  assert.strictEqual(s.button.getAttribute('aria-expanded'), 'false');
 });
 
-test('a forced read while one is in flight reads again afterwards', async () => {
-  const s = switcher({ accounts: TWO });
-  await flush();
-  const before = s.state.reads;
-  s.dom.listeners.window.focus(); // throttled: within 30 s of the last read
-  await flush();
-  assert.strictEqual(s.state.reads, before);
-  s.button.click();
-  await flush();
-  assert.strictEqual(s.state.reads, before + 1);
-});
-
-test('the settings menu reaches everything a browser tab has no app menu for', async () => {
-  const s = switcher({ accounts: TWO });
-  await flush();
-  s.settings.click();
-  const labels = s.menuItems().map((i) => i.textContent);
-  assert.deepStrictEqual(labels, ['Preferences…', 'Theme…', 'Git accounts…', 'Setup check…', 'MCP servers…',
-    'Keyboard shortcuts', 'How to use Maussian', 'Logs', 'About Maussian']);
-  assert.ok(s.menu().children.some((c) => c.attrs.role === 'separator'));
-  s.settings.click(); // closes it
-  for (const label of labels) {
-    s.settings.click();
-    s.menuItems().find((i) => i.textContent === label).click();
-  }
-  assert.deepStrictEqual(s.calls, ['preferences', 'theme', 'accounts', 'setup', 'mcp', 'shortcuts', 'howto', 'about']);
-  assert.match(s.toasts[0], /log viewer broke/, 'a failing item says so');
-});
-
-test('the settings button toggles its menu, and replaces the account menu, never stacks on it', async () => {
-  const s = switcher({ accounts: TWO, slowList: true });
-  await flush();
-  s.settings.click();
+test('a second click closes the menu, and so does a click outside it', async () => {
+  const s = switcher({ gh: TWO });
+  await s.open();
   assert.ok(s.menu());
-  s.settings.click();
-  assert.strictEqual(s.menu(), undefined, 'second click closes');
-  // The account menu is still loading when settings is clicked.
   s.button.click();
-  s.settings.click();
-  await new Promise((r) => setTimeout(r, 80));
-  await flush();
-  const menus = s.wrap.children.filter((c) => c.classes.has('topbar-account-menu'));
-  assert.strictEqual(menus.length, 1);
-  assert.strictEqual(menus[0].attrs['aria-label'], 'Settings and help');
+  assert.strictEqual(s.menu(), undefined);
+  await s.open();
+  s.dom.listeners.document.mousedown({ target: s.dom.body });
+  assert.strictEqual(s.menu(), undefined);
 });
 
-test('a token in charge: the pill says so, switching is off, and the fix fits what’s running', async () => {
+test('a focus reread is throttled; opening the menu always reads', async () => {
+  const s = switcher({ gh: TWO });
+  await flush();
+  const before = s.state.reads.gh;
+  s.dom.listeners.window.focus();
+  await flush();
+  assert.strictEqual(s.state.reads.gh, before);
+  await s.open();
+  assert.strictEqual(s.state.reads.gh, before + 1);
+});
+
+test('a token in charge: the gear says so, GitHub switching is off, and the fix fits what’s running', async () => {
   // The desktop app started from a terminal.
-  let s = switcher({ accounts: TWO, envToken: 'GH_TOKEN' });
-  await flush();
-  assert.match(s.button.textContent, /\$GH_TOKEN/);
-  s.button.click();
-  await flush();
+  let s = switcher({ gh: TWO, envToken: 'GH_TOKEN' });
+  await s.open();
+  assert.ok(s.button.classes.has('is-warning'));
+  assert.match(s.button.getAttribute('aria-label'), /\$GH_TOKEN/);
   assert.match(s.menu().textContent, /Quit Maussian and open it from the Dock or Finder/);
   assert.ok(!s.menu().children.some((c) => c.tag === 'code'));
-  const other = s.menuItems().find((i) => /stephanie913/.test(i.textContent));
+  const other = s.item(/stephanie913/);
   assert.strictEqual(other.getAttribute('aria-disabled'), 'true');
   other.click();
   await flush();
   assert.deepStrictEqual(s.state.switched, []);
   // A checkout's npm run web in a browser.
-  s = switcher({ accounts: TWO, envToken: 'GITHUB_TOKEN', browser: true });
-  await flush();
-  s.button.click();
-  await flush();
+  s = switcher({ gh: TWO, envToken: 'GITHUB_TOKEN', browser: true });
+  await s.open();
   const code = s.menu().children.find((c) => c.tag === 'code');
   assert.strictEqual(code.textContent, 'env -u GH_TOKEN -u GITHUB_TOKEN npm run web -- --hosted');
 });
 
 test('an older installed helper that doesn’t report the token: a refused switch explains it, with maussian', async () => {
   const s = switcher({
-    accounts: TWO,
+    gh: TWO,
     browser: true,
-    onSwitch: () => ({ error: 'The value of the GH_TOKEN environment variable is being used for authentication.' }),
+    onSwitch: { gh: () => ({ error: 'The value of the GH_TOKEN environment variable is being used for authentication.' }) },
   });
-  await flush();
-  s.button.click();
-  await flush();
-  s.menuItems().find((i) => /stephanie913/.test(i.textContent)).click();
+  await s.open();
+  s.item(/stephanie913/).click();
   await flush();
   assert.match(s.toasts[0], /Can’t switch accounts while \$GH_TOKEN is set\. Restart Maussian without it: maussian stop && env -u/);
-  assert.match(s.button.textContent, /\$GH_TOKEN/);
+  assert.match(s.button.getAttribute('aria-label'), /\$GH_TOKEN/);
+});
+
+test('an account list that can’t be read shows on the gear and in the menu, not as no accounts', async () => {
+  const s = switcher({ gh: TWO, glab: [] });
+  s.state.glab = null; // the read throws
+  await flush();
+  await s.open();
+  assert.ok(s.button.classes.has('is-warning'));
+  assert.match(s.button.getAttribute('aria-label'), /Couldn’t read GitLab accounts/);
+  assert.deepEqual(s.heads(), ['GitHub', 'GitLab']);
+  assert.match(s.menu().textContent, /Couldn’t read these accounts/);
+});
+
+test('a forge that isn’t set up (its CLI reports an error) is quiet, not a warning', async () => {
+  const s = switcher({ gh: TWO, glab: [] });
+  s.state.cliErrors = { glab: 'glab: command not found' };
+  await s.open();
+  assert.ok(!s.button.classes.has('is-warning'));
+  assert.deepEqual(s.heads(), ['GitHub'], 'no GitLab section with no accounts');
+});
+
+test('without forge APIs the gear still opens the settings', async () => {
+  const dom = makeDom();
+  const calls = [];
+  run(SWITCHER, dom, { ui: { openPreferences: () => calls.push('preferences') } }, { A11y: { announce() {} } });
+  dom.button.click();
+  await flush();
+  const menu = dom.body.children.find((c) => c.classes.has('settings-menu'));
+  const first = menu.children.find((c) => c.tag === 'button');
+  assert.strictEqual(first.textContent, 'Preferences…');
+  first.click();
+  assert.deepStrictEqual(calls, ['preferences']);
 });

@@ -351,52 +351,70 @@ window.ThemeManager = (function () {
     if (persist) window.klaus.ui.setTheme({ preset: presetName });
   }
 
-  function getTerminalTheme() {
-    var resolvedPreset = currentPreset;
-    if (currentPreset === 'system') {
-      var style = getComputedStyle(document.documentElement);
-      var sysResult = {
-        background: style.getPropertyValue('--term-bg').trim(),
-        foreground: style.getPropertyValue('--term-fg').trim(),
-        cursor: style.getPropertyValue('--term-cursor').trim(),
-        selectionBackground: style.getPropertyValue('--term-selection').trim(),
-      };
-      var sysTheme = presets[resolvedSystemPreset];
-      if (sysTheme && sysTheme.termAnsi) {
-        var a = sysTheme.termAnsi;
-        sysResult.black = a.black; sysResult.red = a.red; sysResult.green = a.green; sysResult.yellow = a.yellow;
-        sysResult.blue = a.blue; sysResult.magenta = a.magenta; sysResult.cyan = a.cyan; sysResult.white = a.white;
-        sysResult.brightBlack = a.brightBlack; sysResult.brightRed = a.brightRed; sysResult.brightGreen = a.brightGreen; sysResult.brightYellow = a.brightYellow;
-        sysResult.brightBlue = a.brightBlue; sysResult.brightMagenta = a.brightMagenta; sysResult.brightCyan = a.brightCyan; sysResult.brightWhite = a.brightWhite;
+  // #rgb/#rrggbb <-> [h, s, l] (0-360, 0-1, 0-1).
+  function hexToHsl(hex) {
+    var h = String(hex).replace('#', '');
+    if (h.length === 3) h = h.replace(/./g, '$&$&');
+    var rgb = [0, 2, 4].map(function (i) { return parseInt(h.slice(i, i + 2), 16) / 255; });
+    var max = Math.max.apply(null, rgb), min = Math.min.apply(null, rgb);
+    var l = (max + min) / 2, d = max - min;
+    if (!d) return [0, 0, l];
+    var sat = d / (1 - Math.abs(2 * l - 1));
+    var hue = max === rgb[0] ? ((rgb[1] - rgb[2]) / d) % 6 : max === rgb[1] ? (rgb[2] - rgb[0]) / d + 2 : (rgb[0] - rgb[1]) / d + 4;
+    return [(hue * 60 + 360) % 360, sat, l];
+  }
+  function hslToHex(hue, sat, l) {
+    var c = (1 - Math.abs(2 * l - 1)) * sat, x = c * (1 - Math.abs((hue / 60) % 2 - 1)), m = l - c / 2;
+    var rgb = hue < 60 ? [c, x, 0] : hue < 120 ? [x, c, 0] : hue < 180 ? [0, c, x] : hue < 240 ? [0, x, c] : hue < 300 ? [x, 0, c] : [c, 0, x];
+    return '#' + rgb.map(function (v) { return ('0' + Math.round((v + m) * 255).toString(16)).slice(-2); }).join('');
+  }
+
+  var ANSI_HUES = { blue: 220, magenta: 300, cyan: 185 };
+  var BRIGHT_LIFT = 0.08;        // how much lighter (on dark) a bright colour is than its normal one
+  var LIGHT_BG_LUMINANCE = 0.18; // where white and near-black text contrast equally, as in readableOn
+  var READABLE_RATIO = 4.5;
+  var LIGHTNESS_STEP = 0.02;     // 40 steps covers the whole lightness range
+
+  // For presets without their own palette: red, green and yellow are the theme's status colors, and
+  // blue, magenta and cyan keep their hue but take the accent's saturation and lightness, so a green
+  // accent (Monokai) doesn't turn "blue" output green. Every colour text uses is moved until it
+  // reads on the terminal background; black and bright black stay dim, as ANSI intends (xterm's
+  // minimumContrastRatio lifts them where they're used as text).
+  function derivedAnsi(t) {
+    var bgLum = luminance(t.termBg);
+    var light = bgLum > LIGHT_BG_LUMINANCE;
+    var acc = hexToHsl(t.accent);
+    var readable = function (hue, sat, l) {
+      var hex = hslToHex(hue, sat, l);
+      for (var i = 0; i < 1 / LIGHTNESS_STEP; i++) {
+        var lum = luminance(hex);
+        if ((Math.max(lum, bgLum) + 0.05) / (Math.min(lum, bgLum) + 0.05) >= READABLE_RATIO) break;
+        l = Math.min(0.95, Math.max(0.05, l + (light ? -LIGHTNESS_STEP : LIGHTNESS_STEP)));
+        hex = hslToHex(hue, sat, l);
       }
-      return sysResult;
-    }
-    var theme = presets[resolvedPreset];
-    var result = {
+      return hex;
+    };
+    var lift = function (hex, by) { var c = hexToHsl(hex); return readable(c[0], c[1], c[2] + (light ? -by : by)); };
+    var tint = function (hue, by) { return readable(hue, acc[1], acc[2] + (light ? -by : by)); };
+    return {
+      black: light ? t.text : t.surface, red: lift(t.error, 0), green: lift(t.success, 0), yellow: lift(t.warning, 0),
+      blue: tint(ANSI_HUES.blue, 0), magenta: tint(ANSI_HUES.magenta, 0), cyan: tint(ANSI_HUES.cyan, 0),
+      white: lift(light ? t.surfaceHover : t.textMuted, 0),
+      brightBlack: t.textDim, brightRed: lift(t.error, BRIGHT_LIFT), brightGreen: lift(t.success, BRIGHT_LIFT),
+      brightYellow: lift(t.warning, BRIGHT_LIFT), brightBlue: tint(ANSI_HUES.blue, BRIGHT_LIFT),
+      brightMagenta: tint(ANSI_HUES.magenta, BRIGHT_LIFT), brightCyan: tint(ANSI_HUES.cyan, BRIGHT_LIFT),
+      brightWhite: lift(light ? t.surface : t.text, 0),
+    };
+  }
+
+  function getTerminalTheme() {
+    var theme = presets[currentPreset === 'system' ? resolvedSystemPreset : currentPreset];
+    return Object.assign({
       background: theme.termBg,
       foreground: theme.termFg,
       cursor: theme.termCursor,
       selectionBackground: theme.termSelection,
-    };
-    if (theme.termAnsi) {
-      result.black = theme.termAnsi.black;
-      result.red = theme.termAnsi.red;
-      result.green = theme.termAnsi.green;
-      result.yellow = theme.termAnsi.yellow;
-      result.blue = theme.termAnsi.blue;
-      result.magenta = theme.termAnsi.magenta;
-      result.cyan = theme.termAnsi.cyan;
-      result.white = theme.termAnsi.white;
-      result.brightBlack = theme.termAnsi.brightBlack;
-      result.brightRed = theme.termAnsi.brightRed;
-      result.brightGreen = theme.termAnsi.brightGreen;
-      result.brightYellow = theme.termAnsi.brightYellow;
-      result.brightBlue = theme.termAnsi.brightBlue;
-      result.brightMagenta = theme.termAnsi.brightMagenta;
-      result.brightCyan = theme.termAnsi.brightCyan;
-      result.brightWhite = theme.termAnsi.brightWhite;
-    }
-    return result;
+    }, theme.termAnsi || derivedAnsi(theme));
   }
 
   function getPresetList() {

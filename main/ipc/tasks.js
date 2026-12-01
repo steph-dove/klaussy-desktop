@@ -18,6 +18,7 @@ const { claudeProjectDir } = require('../util/claude-paths');
 const { defaultShell, shellLoginArgs, shellRunCmdArgs } = require('../util/platform');
 const {
   instances, spawnInWorktree, findLatestSessionId, snapshotSessionIds, describeInstanceSession, resolveSubSessionId,
+  describeRunningTask,
   processSubOutput, clearIdleTimer, convertInstanceToShell,
   sendToTerminalSubscribers, flushTerminalOutput, makeAgentExitHandler, resetMirrorBinding,
 } = require('../state/instances');
@@ -34,6 +35,7 @@ const { noteHandoff } = require('../state/session-activity');
 const { stageInitialPrompt, schedulePromptPaste } = require('../util/agent-prompt');
 const { ensureWorktreeConsentSync } = require('../util/agent-consent');
 const { beginSession } = require('../util/agent-concurrency');
+const { prepareAgentStart } = require('../util/agent-start');
 
 // create-task / duplicate-task put worktrees as a sibling of the main repo
 // in a `klaus-worktrees/` directory.
@@ -332,6 +334,7 @@ ipcMain.handle('resume-session', async (_event, {
       noteHandoff({ worktreePath: actualWorktreePath, fromMode: startedBy, toMode: resumeMode, brief: seed })
         .catch((err) => console.warn('[resume-session] handoff note failed:', err && err.message));
     }
+    if (!(await prepareAgentStart(resumeMode, actualWorktreePath))) return { cancelled: true };
     try {
       return applyDevLoop(applySavedBell(
         spawnInWorktree(name, actualWorktreePath, branch, resumeMode, null, undefined, undefined, seed || undefined),
@@ -357,6 +360,7 @@ ipcMain.handle('resume-session', async (_event, {
     exactId = findLatestSessionId(actualWorktreePath);
   }
   if (!exactId) exactId = trackedLatestSession(provider, actualWorktreePath);
+  if (!(await prepareAgentStart(resumeMode, actualWorktreePath))) return { cancelled: true };
   try {
     return applyDevLoop(applySavedBell(
       spawnInWorktree(name, actualWorktreePath, branch, resumeMode, exactId, undefined, undefined, undefined, undefined, /* resumeLatest */ !exactId),
@@ -655,6 +659,7 @@ ipcMain.handle('create-task', async (_event, { name, repoPath, mode, basePath, e
   const warning = [fallbackWarning, freshenWarning, reusedBranchWarning].filter(Boolean).join(' ') || null;
   // A freshen warning is non-fatal, so keep the chosen agent instead of
   // downgrading to a shell (which mislabeled agent tabs as "Shell").
+  if (!(await prepareAgentStart(mode || 'claude', worktreePath))) return { cancelled: true };
   const result = spawnInWorktree(name, worktreePath, branch, mode || 'claude', null, envVars, undefined, initialPrompt, freshenWarning);
   if (result && !result.error) {
     if (warning) result.warning = warning;
@@ -1060,6 +1065,7 @@ ipcMain.handle('checkout-branch', async (_event, { repoPath, branch, mode, baseP
   }
 
   const name = sanitized;
+  if (!(await prepareAgentStart(mode || 'claude', worktreePath))) return { cancelled: true };
   const result = spawnInWorktree(name, worktreePath, branch, mode || 'claude', null, envVars);
   if (result && !result.error) {
     if (freshenWarning) result.warning = freshenWarning;
@@ -1093,6 +1099,7 @@ ipcMain.handle('attach-worktree', async (_event, { worktreePath, mode, repoPath,
   } catch {}
 
   const name = path.basename(worktreePath);
+  if (!(await prepareAgentStart(mode || 'claude', worktreePath))) return { cancelled: true };
   try {
     return spawnInWorktree(name, worktreePath, resolvedBranch, mode || 'claude');
   } catch (err) {
@@ -1154,6 +1161,7 @@ ipcMain.handle('open-folder', async (_event, { folderPath, mode }) => {
   }
   if (recordError) console.warn('[open-folder] could not record folder:', recordError);
   const name = path.basename(folderPath) || 'folder';
+  if (!(await prepareAgentStart(mode || 'claude', folderPath))) return { cancelled: true };
   const result = spawnInWorktree(name, folderPath, '', mode || 'claude');
   if (result && !result.error) {
     if (openFile) result.openFile = openFile;
@@ -1167,11 +1175,7 @@ ipcMain.handle('open-folder', async (_event, { folderPath, mode }) => {
   return result;
 });
 
-ipcMain.handle('list-tasks', () => {
-  return Array.from(instances.values()).map(({ id, name, worktreePath, branch, mode, alive, repoPath }) => ({
-    id, name, worktreePath, branch, mode, alive, repoPath,
-  }));
-});
+ipcMain.handle('list-tasks', () => Array.from(instances.values()).map(describeRunningTask));
 
 ipcMain.on('write-terminal', (_event, { id, data, subId }) => {
   const inst = instances.get(id);
@@ -1195,9 +1199,11 @@ ipcMain.on('resize-terminal', (_event, { id, cols, rows, subId }) => {
   }
 });
 
-ipcMain.handle('add-sub-terminal', (_event, { taskId, label, mode, initialPrompt, resumeSessionId, cwd }) => {
+ipcMain.handle('add-sub-terminal', async (_event, { taskId, label, mode, initialPrompt, resumeSessionId, cwd }) => {
   const inst = instances.get(taskId);
   if (!inst) return { error: 'Instance not found' };
+  if (isAgentMode(mode) && !(await prepareAgentStart(mode, inst.worktreePath))) return { cancelled: true };
+  if (!instances.has(taskId)) return { error: 'Instance not found' };
 
   // Optional start directory, relative to the worktree.
   let startDir = inst.worktreePath;
@@ -1462,10 +1468,25 @@ ipcMain.handle('kill-task', (_event, { id }) => {
 });
 
 // Restart Claude in an existing worktree (after process exit)
-ipcMain.handle('restart-task', (_event, { id, cols, rows }) => {
-  const inst = instances.get(id);
+// A restart waits on prepareAgentStart with the old agent already killed, so a second
+// restart in that gap would spawn twice; and a throw mustn't leave the task mid-restart.
+ipcMain.handle('restart-task', async (_event, args) => {
+  const inst = instances.get(args && args.id);
   if (!inst) return { error: 'Instance not found' };
+  if (inst.restartInFlight) return { error: 'Already restarting' };
+  inst.restartInFlight = true;
+  try {
+    return await restartInstance(inst, args);
+  } catch (err) {
+    inst.restarting = false;
+    console.error('[restart-task]', err);
+    return { error: 'Restart failed: ' + ((err && err.message) || err) };
+  } finally {
+    inst.restartInFlight = false;
+  }
+});
 
+async function restartInstance(inst, { id, cols, rows }) {
   // Set BEFORE kill(): kill is async, so the old pty can exit before inst.pty is
   // reassigned below; the identity check in makeAgentExitHandler covers after that.
   inst.restarting = true;
@@ -1483,16 +1504,19 @@ ipcMain.handle('restart-task', (_event, { id, cols, rows }) => {
   const bin = binFor(provider.id, config);
   // Nemesis8 restart → `nemesis8 interactive` from the picked gateway profile.
   const nemProfile = nemesis.shouldUseNemesis(restartMode) ? getNemesisProfile(restartMode) : null;
-  // The task already ran this agent, so consent is normally already stored
-  // (no re-prompt); we just carry the granted trust flag into the respawn.
-  const trust = ensureWorktreeConsentSync(provider.id, inst.worktreePath).trust;
   const model = nemProfile ? (nemProfile.model || '') : ((config.agentModel || {})[provider.id] || '');
 
   // Hand off the concurrency slot: free the slot the old (just-killed) process
   // held, then re-acquire for the respawn. Releasing first means a plain
   // restart won't warn — it only warns if *another* Codex task is still live,
   if (inst.agentSession) inst.agentSession.release();
-  const session = beginSession(provider.id);
+  const prepared = await prepareAgentStart(provider.id, inst.worktreePath);
+  if (instances.get(id) !== inst) return { error: 'Instance not found' }; // closed while asking
+  // The task already ran this agent, so consent is normally already stored
+  // (no re-prompt); we just carry the granted trust flag into the respawn.
+  // Skipped after a no: an unsaved decline would make it ask a second time.
+  const trust = prepared && ensureWorktreeConsentSync(provider.id, inst.worktreePath).trust;
+  const session = prepared ? beginSession(provider.id) : { ok: false };
   if (!session.ok) {
     inst.restarting = false;
     inst.agentSession = null;
@@ -1548,7 +1572,7 @@ ipcMain.handle('restart-task', (_event, { id, cols, rows }) => {
   ptyProc.onExit(makeAgentExitHandler(inst, ptyProc, { session }));
 
   return { ok: true };
-});
+}
 
 ipcMain.handle('set-notify-enabled', (_event, { id, enabled, kind }) => {
   const inst = instances.get(id);
@@ -1637,6 +1661,7 @@ ipcMain.handle('duplicate-task', async (_event, { id }) => {
   }
 
   const mode = config.defaultProvider || config.defaultMode || 'claude';
+  if (!(await prepareAgentStart(mode, worktreePath))) return { cancelled: true };
   return spawnInWorktree(baseName, worktreePath, branch, mode);
 });
 

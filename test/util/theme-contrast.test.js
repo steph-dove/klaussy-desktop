@@ -361,3 +361,57 @@ test('text inside --accent-dim selections keeps 4.5:1 in every preset', () => {
   }
   assert.deepEqual(offenders, []);
 });
+
+// ---- terminal palette ----------------------------------------------------------
+
+const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+  'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+
+function terminalThemeFor(preset) {
+  const saved = { document: global.document, CustomEvent: global.CustomEvent, dispatchEvent: global.window.dispatchEvent };
+  global.document = { documentElement: { style: { setProperty() {} } }, body: { classList: { toggle() {} } } };
+  global.CustomEvent = class {};
+  global.window.dispatchEvent = () => {};
+  try {
+    global.window.ThemeManager.apply(preset, { persist: false });
+    return global.window.ThemeManager.getTerminalTheme();
+  } finally {
+    global.document = saved.document;
+    global.CustomEvent = saved.CustomEvent;
+    global.window.dispatchEvent = saved.dispatchEvent;
+  }
+}
+
+test('every preset gives the terminal all 16 ANSI colours, from its own palette or its theme tokens', () => {
+  for (const [name, p] of Object.entries(presets)) {
+    const t = terminalThemeFor(name);
+    for (const key of ANSI) assert.match(t[key], /^#[0-9a-f]{6}$/i, `${name}.${key}`);
+    assert.equal(t.background, p.termBg);
+    if (!p.termAnsi) {
+      // Status colours carry over unless they had to move to read on the terminal.
+      for (const [key, token] of [['red', 'error'], ['green', 'success'], ['yellow', 'warning']]) {
+        if (ratio(p[token], p.termBg) >= 4.5) assert.equal(t[key], p[token], `${name}.${key}`);
+      }
+    }
+  }
+});
+
+test('derived ANSI colours read on the terminal background', () => {
+  const offenders = [];
+  for (const [name, p] of Object.entries(presets)) {
+    if (p.termAnsi) continue;
+    const t = terminalThemeFor(name);
+    for (const key of ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+      'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite']) {
+      const r = ratio(t[key], p.termBg);
+      if (r < 4.5) offenders.push(`${name}.${key} ${t[key]} on ${p.termBg}: ${r.toFixed(2)}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test('a green accent (Monokai) still gives blue, magenta and cyan their own hues', () => {
+  const t = terminalThemeFor('monokai');
+  assert.notEqual(t.blue, t.green);
+  assert.equal(new Set([t.blue, t.magenta, t.cyan]).size, 3);
+});

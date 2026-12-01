@@ -198,6 +198,31 @@ window.AppUtils = (function () {
     input.addEventListener('focus', apply);
   }
 
+  var DEFAULT_TERMINAL_FONT = "'Geist Mono', 'IBM Plex Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace";
+  var SYMBOL_FONT = 'Symbols Nerd Font Mono';
+
+  // The symbol font goes last, so it only fills icon glyphs the chosen font lacks.
+  function terminalFont(pref) {
+    var base = pref || DEFAULT_TERMINAL_FONT;
+    return base.indexOf(SYMBOL_FONT) === -1 ? base + ", '" + SYMBOL_FONT + "'" : base;
+  }
+
+  // Canvas text never triggers a web font download, so the terminal fonts are asked for up front.
+  var terminalFontsReady = typeof document !== 'undefined' && document.fonts && document.fonts.load
+    ? Promise.all([
+      document.fonts.load("13px 'Geist Mono'", 'a'),
+      document.fonts.load("13px '" + SYMBOL_FONT + "'", '\uf113'),
+    ]).catch(function (err) { console.warn('[fonts] terminal font failed to load; using the fallback', err); })
+    : Promise.resolve();
+
+  // Emoji and CJK take two cells in Unicode 11 widths, which is what Node CLIs (Claude Code's Ink)
+  // assume; xterm's default (Unicode 6) gives many emoji one, so text after them overlaps and drifts.
+  function useUnicode11(terminal) {
+    if (!terminal || !window.Unicode11Addon || !window.Unicode11Addon.Unicode11Addon) return;
+    terminal.loadAddon(new window.Unicode11Addon.Unicode11Addon());
+    terminal.unicode.activeVersion = '11';
+  }
+
   // Draws on the GPU instead of laying out DOM rows; on any failure xterm keeps its DOM renderer.
   function attachWebgl(terminal) {
     if (!terminal || !window.WebglAddon || !window.WebglAddon.WebglAddon) return;
@@ -218,7 +243,10 @@ window.AppUtils = (function () {
         unsupported = true;
         console.warn('[webgl] using the DOM renderer:', err && err.message);
         detach();
+        return;
       }
+      // The glyph atlas keeps whatever was drawn before the fonts arrived.
+      terminalFontsReady.then(function () { if (addon) addon.clearTextureAtlas(); });
     }
     // Chromium caps a renderer at ~16 GPU contexts, so only terminals on screen hold one.
     if (typeof IntersectionObserver !== 'function' || !terminal.element) { attach(); return; }
@@ -289,6 +317,8 @@ window.AppUtils = (function () {
     screenReaderMode: screenReaderMode,
     labelTerminal: labelTerminal,
     attachWebgl: attachWebgl,
+    terminalFont: terminalFont,
+    useUnicode11: useUnicode11,
     prefersReducedMotion: prefersReducedMotion,
     promptDialog: promptDialog,
     isMac: isMac,

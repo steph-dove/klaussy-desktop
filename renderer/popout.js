@@ -19,7 +19,7 @@
     var terminal = new Terminal({
       cursorBlink: !AppUtils.prefersReducedMotion(),
       fontSize: 13,
-      fontFamily: "'IBM Plex Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace",
+      fontFamily: AppUtils.terminalFont(),
       scrollback: 10000,
       theme: window.ThemeManager.getTerminalTheme(),
       minimumContrastRatio: 4.5, // never let low-contrast text vanish
@@ -29,6 +29,7 @@
     window.klaus.ui.getPreferences().then(function (prefs) {
       srPrefs = { screenReaderMode: prefs.screenReaderMode, screenReaderActive: prefs.screenReaderActive };
       terminal.options.screenReaderMode = AppUtils.screenReaderMode(prefs);
+      if (prefs.fontFamily) terminal.options.fontFamily = AppUtils.terminalFont(prefs.fontFamily);
     }).catch(function (err) { console.error('[popout] getPreferences failed', err); });
     window.klaus.ui.onPreferencesChanged(function (prefs) {
       if (prefs.screenReaderMode !== undefined) srPrefs.screenReaderMode = prefs.screenReaderMode;
@@ -36,10 +37,12 @@
       if (prefs.screenReaderMode !== undefined || prefs.screenReaderActive !== undefined) {
         terminal.options.screenReaderMode = AppUtils.screenReaderMode(srPrefs);
       }
+      if (prefs.fontFamily !== undefined) terminal.options.fontFamily = AppUtils.terminalFont(prefs.fontFamily);
     });
 
     var fitAddon = new FitAddon.FitAddon();
     terminal.loadAddon(fitAddon);
+    AppUtils.useUnicode11(terminal);
 
     var webLinksAddon = new WebLinksAddon.WebLinksAddon(function (_event, uri) {
       window.klaus.gh.openExternal(uri);

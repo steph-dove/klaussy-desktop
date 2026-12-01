@@ -19,10 +19,7 @@
 <body>
   <!-- Main app -->
   <div id="app" style="display: none;">
-    <!-- The top bar: the window's accent color (Preferences → Window) and, where
-         the app draws its own title bar (macOS, and every browser), the GitHub
-         account switcher (account-switcher.js). Draggable on macOS. The active
-         branch shows in each terminal's header, not here. -->
+    <!-- Window color strip; the title bar around the traffic lights on macOS desktop only. -->
     <div id="window-color-bar"></div>
     <div id="sidebar" role="navigation" aria-label="Sidebar">
       <!-- Maussian brand, pinned at the very top of the sidebar above the
@@ -155,10 +152,9 @@
             <path fill="currentColor" d="M8 1a7 7 0 0 1 0 14V1z"></path>
           </svg>
         </button>
-        <button id="btn-prefs" aria-label="Preferences" title="Preferences">
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="8" cy="8" r="2.5"></circle>
-            <path d="M9.8 1.4a.8.8 0 0 1 .5.7l.2.9a.8.8 0 0 0 .6.6l.9.2a.8.8 0 0 1 .7.5l.4.8a.8.8 0 0 1-.2.8l-.7.7a.8.8 0 0 0 0 .9l.7.7a.8.8 0 0 1 .2.8l-.4.8a.8.8 0 0 1-.7.5l-.9.2a.8.8 0 0 0-.6.6l-.2.9a.8.8 0 0 1-.5.7l-.8.4a.8.8 0 0 1 .9-.2l.7.7a.8.8 0 0 0 .9 0l.7-.7a.8.8 0 0 1 .8-.2l.8.4z"></path>
+        <button id="btn-prefs" aria-label="Settings and accounts" title="Settings and accounts">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" d="M6.9 1h2.2l.35 1.75 1.2.5 1.5-1 1.55 1.55-1 1.5.5 1.2L15 6.9v2.2l-1.75.35-.5 1.2 1 1.5-1.55 1.55-1.5-1-1.2.5L9.1 15H6.9l-.35-1.75-1.2-.5-1.5 1-1.55-1.55 1-1.5-.5-1.2L1 9.1V6.9l1.75-.35.5-1.2-1-1.5 1.55-1.55 1.5 1 1.2-.5zM8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z"></path>
           </svg>
         </button>
         <button id="btn-sidebar-toggle" title="Toggle sidebar" aria-label="Hide sidebar" aria-expanded="true" aria-controls="sidebar">
@@ -771,6 +767,7 @@
   <script src="../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
   <script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
   <script src="../node_modules/@xterm/addon-webgl/lib/addon-webgl.js"></script>
+  <script src="../node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"></script>
   <!-- markdown-it and DOMPurify are UMD bundles that prefer AMD when `define`
        is present. Monaco's loader.js installs an AMD `define`, so these must
        load BEFORE it to register as window globals (window.markdownit /

@@ -39,7 +39,7 @@ const WEB_FILES = ['helper.js', 'electron-shim.js', 'guards.js', 'sessions.js', 
 // Only the renderer loads these.
 const UI_ONLY = [
   'monaco-editor', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-search', '@xterm/addon-web-links',
-  '@xterm/addon-webgl', 'highlight.js', 'dompurify', 'markdown-it',
+  '@xterm/addon-webgl', '@xterm/addon-unicode11', 'highlight.js', 'dompurify', 'markdown-it',
 ];
 
 function parseArgs(argv) {

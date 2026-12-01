@@ -27,6 +27,7 @@ const VENDOR = [
   'node_modules/@xterm/addon-search/lib/addon-search.js',
   'node_modules/@xterm/addon-web-links/lib/addon-web-links.js',
   'node_modules/@xterm/addon-webgl/lib/addon-webgl.js',
+  'node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js',
   'node_modules/dompurify/dist/purify.min.js',
   'node_modules/highlight.js/styles/vs2015.min.css',
   'node_modules/markdown-it/dist/markdown-it.min.js',

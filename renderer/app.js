@@ -491,10 +491,6 @@ window.App = window.App || {};
   // ---- Preferences (B1-B4) ----
   App.btnPrefs = document.getElementById('btn-prefs');
 
-  App.btnPrefs.addEventListener('click', function () {
-    window.klaus.ui.openPreferences();
-  });
-
   Voice.init();
 
   // Apply preference changes broadcast from main process
@@ -509,7 +505,7 @@ window.App = window.App || {};
           task.terminal.options.fontSize = prefs.fontSize;
         }
         if (prefs.fontFamily !== undefined) {
-          task.terminal.options.fontFamily = prefs.fontFamily;
+          task.terminal.options.fontFamily = AppUtils.terminalFont(prefs.fontFamily);
         }
         if (prefs.lineHeight !== undefined) {
           task.terminal.options.lineHeight = prefs.lineHeight;

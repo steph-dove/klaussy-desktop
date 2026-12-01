@@ -113,6 +113,8 @@ function spawnClaudeStream({
   allowedTools = null,
   extraDoneFields = null,
   agentMeta = null,
+  // The caller already asked (prepareAgentStart, util/agent-start.js) and the user said no.
+  declined = false,
 }) {
   const config = loadConfig();
   const prov = getProvider(provider) || getProvider('claude');
@@ -121,6 +123,12 @@ function spawnClaudeStream({
   const isBackground = !!agentMeta;
   const chunkChannel = `${channelPrefix}-${streamJson ? 'data' : 'chunk'}-${requestId}`;
   const doneChannel = `${channelPrefix}-done-${requestId}`;
+  const cancel = () => {
+    if (isBackground) broadcastToAllWindows(doneChannel, { cancelled: true });
+    else if (!sender.isDestroyed()) sender.send(doneChannel, { cancelled: true });
+    return null;
+  };
+  if (declined) return cancel();
 
   // Gated agents (Antigravity) need worktree trust to run at all. Prompt for it
   // (once per worktree) on user-initiated surfaces; otherwise use stored
@@ -128,11 +136,7 @@ function spawnClaudeStream({
   let trust;
   if (promptConsent) {
     const consent = ensureWorktreeConsentSync(prov.id, cwd);
-    if (!consent.allowed) {
-      if (isBackground) broadcastToAllWindows(doneChannel, { cancelled: true });
-      else if (!sender.isDestroyed()) sender.send(doneChannel, { cancelled: true });
-      return null;
-    }
+    if (!consent.allowed) return cancel();
     trust = consent.trust;
   } else {
     trust = getStored(cwd, prov.id) === 'allow';
@@ -142,11 +146,7 @@ function spawnClaudeStream({
   // Codex review while a Codex terminal is live). Only prompts when another
   // Codex session is already active; no-op for Claude/Copilot.
   const authSlot = beginSession(prov.id);
-  if (!authSlot.ok) {
-    if (isBackground) broadcastToAllWindows(doneChannel, { cancelled: true });
-    else if (!sender.isDestroyed()) sender.send(doneChannel, { cancelled: true });
-    return null;
-  }
+  if (!authSlot.ok) return cancel();
 
   // Pinned model/version for this agent (e.g. Codex, Antigravity), '' = the agent default.
   const model = (config.agentModel || {})[prov.id] || '';

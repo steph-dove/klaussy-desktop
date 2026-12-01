@@ -250,6 +250,18 @@ function resolveSubSessionId(inst, sub, claimed) {
   return sub.sessionId;
 }
 
+// What a page needs to show a running task, including tabs it didn't open itself: a reloaded
+// browser tab, or a new window, attaches to agents that kept running meanwhile.
+function describeRunningTask(inst) {
+  const { id, name, worktreePath, branch, mode, alive, repoPath } = inst;
+  return {
+    id, name, worktreePath, branch, mode, alive, repoPath,
+    subTerminals: (inst.subTerminals || [])
+      .filter((s) => s && s.alive)
+      .map((s) => ({ subId: s.subId, label: s.label || null, mode: s.mode || 'shell' })),
+  };
+}
+
 function describeInstanceSession(inst, claimedSubSessions = new Set()) {
   const saveMode = inst.originalMode || inst.mode;
   const provider = getProvider(saveMode);
@@ -1305,6 +1317,7 @@ module.exports = {
   assignDetectedSessionIds,
   findLatestSessionId,
   describeInstanceSession,
+  describeRunningTask,
   resolveSubSessionId,
   processIdleDetection,
   processSubOutput,

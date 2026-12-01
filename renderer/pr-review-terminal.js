@@ -1197,8 +1197,7 @@
     var theme = (window.ThemeManager && ThemeManager.getTerminalTheme)
       ? ThemeManager.getTerminalTheme() : undefined;
     var fontSize = (window.AppState && AppState.currentFontSize) || 13;
-    var fontFamily = (window.AppState && AppState.savedPrefs && AppState.savedPrefs.fontFamily)
-      || "'IBM Plex Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace";
+    var fontFamily = AppUtils.terminalFont(window.AppState && AppState.savedPrefs && AppState.savedPrefs.fontFamily);
     var terminal = new window.Terminal({
       cursorBlink: !AppUtils.prefersReducedMotion(),
       fontSize: fontSize,
@@ -1211,6 +1210,7 @@
     });
     var fitAddon = new window.FitAddon.FitAddon();
     terminal.loadAddon(fitAddon);
+    AppUtils.useUnicode11(terminal);
     terminal.onData(onData);
     terminal.onResize(onResize);
     if (PR.reviewTerminalDark == null) PR.reviewTerminalDark = PR.termBgIsDark(theme && theme.background);

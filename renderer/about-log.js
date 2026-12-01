@@ -106,6 +106,8 @@ window.Dialogs = (function () {
       { name: 'vscode-languageserver-protocol, vscode-jsonrpc', license: 'MIT License', copyright: '© Microsoft Corporation', url: 'https://github.com/microsoft/vscode-languageserver-node/blob/main/License.txt' },
       { name: 'Ollama (invoked locally for inline AI)', license: 'MIT License', copyright: '© Ollama Inc.', url: 'https://github.com/ollama/ollama/blob/main/LICENSE' },
       { name: 'Instrument Sans (font)', license: 'SIL Open Font License 1.1', copyright: '© 2022 The Instrument Sans Project Authors', url: 'https://github.com/Instrument/instrument-sans/blob/main/OFL.txt' },
+      { name: 'Geist Mono (font)', license: 'SIL Open Font License 1.1', copyright: '© 2024 The Geist Project Authors', url: 'https://github.com/vercel/geist-font/blob/main/OFL.txt' },
+      { name: 'Symbols Nerd Font Mono (font)', license: 'MIT License', copyright: '© 2014 Ryan L McIntyre', url: 'https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE' },
       { name: 'IBM Plex Mono (font)', license: 'SIL Open Font License 1.1', copyright: '© 2017 IBM Corp.', url: 'https://github.com/IBM/plex/blob/master/LICENSE.txt' },
       { name: 'Qwen2.5-Coder-1.5B (model run via Ollama)', license: 'Apache License 2.0', copyright: '© Alibaba Cloud', url: 'https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B/blob/main/LICENSE' },
     ];
@@ -1660,10 +1662,13 @@ window.Dialogs = (function () {
   }
 
   // ---- Git accounts (GitHub, GitLab, Bitbucket & Azure DevOps) ----
-  // opts.onChange (optional) fires after a switch/re-auth so a caller showing
-  // stale data can reload without waiting for the dialog to close.
+  // Every change also fires 'maussian:forge-account-changed', since most callers open this without an onChange.
   function showGhAccounts(opts) {
     opts = opts || {};
+    function accountsChanged(forge) {
+      window.dispatchEvent(new CustomEvent('maussian:forge-account-changed', { detail: { forge: forge, from: 'git-accounts' } }));
+      if (opts.onChange) try { opts.onChange(); } catch (_) {}
+    }
     var overlay = document.createElement('div');
     overlay.className = 'palette-overlay';
     var dialog = document.createElement('div');
@@ -1690,7 +1695,7 @@ window.Dialogs = (function () {
       }
       A11y.announce(forgeLabel + ' account switched to ' + btn.dataset.username);
       refresh();
-      if (opts.onChange) try { opts.onChange(); } catch (_) {}
+      accountsChanged(btn.dataset.forge);
     }
 
     async function refresh() {
@@ -1852,14 +1857,14 @@ window.Dialogs = (function () {
       var azAddBtn = body.querySelector('#az-add-btn');
       if (azAddBtn) {
         azAddBtn.addEventListener('click', function () {
-          showAzureLogin({ onSuccess: function () { refresh(); if (opts.onChange) try { opts.onChange(); } catch (_) {} } });
+          showAzureLogin({ onSuccess: function () { refresh(); accountsChanged('azure'); } });
         });
       }
 
       var ghAddBtn = body.querySelector('#gh-signin-btn');
       if (ghAddBtn) {
         ghAddBtn.addEventListener('click', function () {
-          showGhLogin({ onSuccess: refresh });
+          showGhLogin({ onSuccess: function () { refresh(); accountsChanged('github'); } });
         });
       }
 
@@ -1877,7 +1882,7 @@ window.Dialogs = (function () {
       var bbAddBtn = body.querySelector('#bb-add-btn');
       if (bbAddBtn) {
         bbAddBtn.addEventListener('click', function () {
-          showBitbucketLogin({ onSuccess: refresh });
+          showBitbucketLogin({ onSuccess: function () { refresh(); accountsChanged('bitbucket'); } });
         });
       }
 
@@ -1893,7 +1898,7 @@ window.Dialogs = (function () {
           var username = btn.dataset.username;
           var action = btn.dataset.action;
           if (action === 'reauth') {
-            showGhLogin({ onSuccess: function () { refresh(); if (opts.onChange) try { opts.onChange(); } catch (_) {} } });
+            showGhLogin({ onSuccess: function () { refresh(); accountsChanged('github'); } });
             return;
           }
           btn.setAttribute('aria-disabled', 'true');
@@ -1903,7 +1908,7 @@ window.Dialogs = (function () {
           if (result && result.needsLogin) {
             var row = { forge: 'github', username: username };
             showGhLogin({
-              onSuccess: function () { focusAfter = row; refresh(); if (opts.onChange) try { opts.onChange(); } catch (_) {} },
+              onSuccess: function () { focusAfter = row; refresh(); accountsChanged('github'); },
               // A cancelled sign-in re-renders the list so the row isn't left stuck on "Switching…".
               onCancel: function () { focusAfter = row; refresh(); },
             });
@@ -1956,7 +1961,7 @@ window.Dialogs = (function () {
             var row = { forge: 'azure', username: btn.dataset.username };
             showAzureLogin({
               collectionUrl: btn.dataset.collectionUrl,
-              onSuccess: function () { focusAfter = row; refresh(); if (opts.onChange) try { opts.onChange(); } catch (_) {} },
+              onSuccess: function () { focusAfter = row; refresh(); accountsChanged('azure'); },
             });
             return;
           }
@@ -1983,7 +1988,7 @@ window.Dialogs = (function () {
               window.toast.error('Could not remove the account' + (result && result.error ? ': ' + result.error : '.'));
             } else {
               A11y.announce('Azure DevOps account removed');
-              if (opts.onChange) try { opts.onChange(); } catch (_) {}
+              accountsChanged('azure');
             }
           } catch (err) {
             window.toast.error('Could not remove the account: ' + ((err && err.message) || err));

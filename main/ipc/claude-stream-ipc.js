@@ -42,6 +42,7 @@ const {
   getOrAskRepoConsent, applyWorktreePermissions,
 } = require('../util/worktree-permissions');
 const { trustIfRepoAllowed } = require('../util/claude-trust');
+const { prepareAgentStart } = require('../util/agent-start');
 
 // Stable, bounded ID for dedupeKey suffixes. Inputs (hunks, finding bodies,
 // staged diffs) can be many KB; sha1 keeps keys short and comparable.
@@ -377,7 +378,9 @@ ipcMain.handle('pr-review-ai-start', async (event, { requestId, provider } = {})
     repoSpecificChecks: repoIntelFor(ensured.worktreePath, reviewProvider),
   });
 
+  const declined = !(await prepareAgentStart(reviewProvider, ensured.worktreePath));
   spawnClaudeStream({
+    declined,
     requestId, procMap: reviewSurfaceAiProcs, channelPrefix: 'pr-review-ai',
     sender: event.sender,
     cwd: ensured.worktreePath,
@@ -451,7 +454,9 @@ ipcMain.handle('pr-review-chat-start', async (event, { requestId, findingBody, m
   // f.chatRequestId, and dedupeKey makes the registry the source of truth.
   var fid = findingId || shortHash(findingBody);
 
+  const declined = !(await prepareAgentStart(chatProvider, ensured.worktreePath));
   spawnClaudeStream({
+    declined,
     requestId, procMap: reviewChatProcs, channelPrefix: 'pr-review-chat',
     sender: event.sender,
     cwd: ensured.worktreePath,
@@ -504,7 +509,9 @@ ipcMain.handle('pr-review-investigate-start', async (event, { requestId, finding
     `**Recommendation:** one line — implement the fix, discuss further, or dismiss.\n\n` +
     `The finding:\n\n${findingBody}`;
 
+  const declined = !(await prepareAgentStart(investigateProvider, ensured.worktreePath));
   spawnClaudeStream({
+    declined,
     requestId, procMap: investigateProcs, channelPrefix: 'pr-review-investigate',
     sender: event.sender,
     cwd: ensured.worktreePath,
@@ -661,7 +668,7 @@ ipcMain.handle('explain-diff-stream-cancel', makeClaudeCancelHandler(explainStre
 
 // Legacy config.prReviews cache was retired in favor of the file-per-PR cache
 
-ipcMain.handle('pr-ai-review-start', (event, { worktreePath, baseBranch, requestId, provider } = {}) => {
+ipcMain.handle('pr-ai-review-start', async (event, { worktreePath, baseBranch, requestId, provider } = {}) => {
   if (!requestId) return { error: 'Missing requestId' };
   if (aiReviewProcs.has(requestId)) return { error: 'Review already in flight for ' + requestId };
 
@@ -677,13 +684,15 @@ ipcMain.handle('pr-ai-review-start', (event, { worktreePath, baseBranch, request
 
   // stream-json gives us a JSONL event per assistant/tool/result block so we
   // can surface progress in the UI instead of a 15-minute silent spinner.
+  const declined = !(await prepareAgentStart(reviewAgent, worktreePath));
   spawnClaudeStream({
+    declined,
     requestId, procMap: aiReviewProcs, channelPrefix: 'pr-ai-review',
     sender: event.sender,
     cwd: worktreePath,
     prompt,
     streamJson: true,
-    provider: pickProvider(provider, defaultAgentProvider()),
+    provider: reviewAgent,
     allowedTools: REVIEW_ALLOWED_TOOLS,
     agentMeta: {
       kind: 'pr-ai-review',
@@ -733,7 +742,7 @@ SUGGESTED REPLY:
 // One handler per pass; the renderer chains them, since main's done payload
 // carries no text. Rules come from the repo's scaffolded humanize skill when it
 // has one, so a repo that upgrades klaussy gets new rules without an app release.
-ipcMain.handle('humanize-pass-start', (event, { requestId, worktreePath, pass, text, question, original, provider } = {}) => {
+ipcMain.handle('humanize-pass-start', async (event, { requestId, worktreePath, pass, text, question, original, provider } = {}) => {
   if (!requestId) return { error: 'Missing requestId' };
   if (!text || !text.trim()) return { error: 'Nothing to humanize' };
   if (humanizeProcs.has(requestId)) return { error: 'Already running for ' + requestId };
@@ -745,12 +754,15 @@ ipcMain.handle('humanize-pass-start', (event, { requestId, worktreePath, pass, t
   else if (pass === 'check') instructions = checkPrompt(original || text);
   else return { error: 'Unknown pass: ' + pass };
 
+  const humanizeProvider = pickProvider(provider, defaultAgentProvider());
+  const declined = !(await prepareAgentStart(humanizeProvider, worktreePath || process.cwd()));
   spawnClaudeStream({
+    declined,
     requestId, procMap: humanizeProcs, channelPrefix: 'humanize-pass',
     sender: event.sender,
     cwd: worktreePath || process.cwd(),
     prompt: instructions + '\n\n--- TEXT ---\n' + text,
-    provider: pickProvider(provider, defaultAgentProvider()),
+    provider: humanizeProvider,
   });
   return { ok: true };
 });
