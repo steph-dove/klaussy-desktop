@@ -2,6 +2,32 @@
 
 All notable changes to Maussian Desktop (formerly Klaussy Desktop) are documented here.
 
+## 0.34.0
+
+### 🌐 Maussian in Your Browser
+
+- **No Desktop App Needed**: desktop.maussian.ai/desktop/ runs Maussian in a browser tab against a small helper on your own machine. Install it with the `curl | sh` line on the connect card, which waits for the helper and walks you through pairing.
+- **Keeps Itself Current**: the helper says which version it is, older ones keep working, and `maussian update` gets the latest.
+- **Resume Brings Back Every Agent**: reloading a tab or opening a new window used to bring back only each session's main agent. The other agent tabs come back now too, with their output.
+- **Asks Before Starting Agents**: the Antigravity worktree trust question and "Start anyway" for a second agent of the same kind now ask in the tab. They used to answer themselves.
+
+### 📎 Attach Files to a Terminal
+
+- **Per-Terminal Attach Bar**: each terminal has an attach button and a drop target underneath. Drop a screenshot or file, or paste an image, and its path goes into the prompt, ready for Enter. Works in the browser too.
+
+### 🎨 Prettier Terminals
+
+- **Geist Mono**: the new default terminal font, bundled with the app. A saved copy of the old default switches over.
+- **Icons and Emoji Line Up**: CLI icons draw from a bundled Nerd Font, and emoji and CJK take two cells, so the text after them no longer overlaps.
+- **Theme Colours in the Terminal**: themes without their own terminal palette get one built from their colours, kept readable.
+- **One-Row Headers**: each pane's header holds a working / waiting dot, the name, agent tabs, quick actions and Actions.
+
+### ⚙️ Settings and Accounts
+
+- **Settings on the Sidebar Gear**: one menu with your GitHub, GitLab, Bitbucket and Azure DevOps accounts, switchable in place, plus Preferences, Theme, Setup Check and the rest. The browser drops the top bar.
+- **Switching Accounts Refreshes Everything**: changing account on any forge updates the PR panel. `GH_TOKEN` no longer blocks switching GitHub accounts.
+- **Sign In from the Setup Check**: an agent that isn't signed in can be signed in right there. A first install is leaner and updates as it lands.
+
 ## 0.33.0
 
 ### 🍎 Mac Updates Reopen Again

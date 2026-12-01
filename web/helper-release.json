@@ -1,10 +1,10 @@
 {
-  "version": "0.33.0",
-  "url": "https://github.com/steph-dove/klaussy-desktop/releases/download/helper-v0.33.0",
+  "version": "0.34.0",
+  "url": "https://github.com/steph-dove/klaussy-desktop/releases/download/helper-v0.34.0",
   "sha256": {
-    "darwin-arm64": "2946135226261a5bae9cb0f04a7f0293ba0e0eadaca352f40ae9e28cca1d3a35",
-    "darwin-x64": "a3e3f3a6b3d507538c04cd165228e046a254fdad4a1169f6d4871589c5493df7",
-    "linux-x64": "98ad53b81f65e4ecfc46ca0844529730ef3c14073d2c754440451260a7e9e7f4",
-    "linux-arm64": "1d8aa67f213e42e026e67f58b3cac317973404c91403651a299129952974c633"
+    "darwin-arm64": "8abd4838cdb97708caca1c92d3805c4b72beb48b243888804dc107393fe1338a",
+    "darwin-x64": "1ca43eec210a014dbd2c8736f47f1fbaeb6632124967ea822c75981aff4bed4d",
+    "linux-x64": "c02cc637661138bbd95ca7385d399a5e51ebca674e9cf72c5966c8da9505ff21",
+    "linux-arm64": "7217cd3069ab7accf1886ada8b945f765918d589fe4950935ace97f8f7a9d42d"
   }
 }
