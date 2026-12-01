@@ -15,7 +15,9 @@
 > pipx install maussian-repo-conventions
 > ```
 >
-> Then check it with `klaussy --version`. `mauss` still installs the `klaussy` and `klaussy-hook` commands (plus `mauss` and `maus`), so the hooks and skills already in your repos keep working. If you installed with pip rather than pipx, run the same steps with `pip uninstall -y` and `pip install`.
+> Then check it with `klaussy --version`. `mauss` still installs the `klaussy` and `klaussy-hook` commands (plus `mauss` and `maus`), so the hooks and skills already in your repos keep working.
+>
+> Use whichever tool installed the old packages. The app uses uv when there's no pipx, so if `pipx uninstall` says "Nothing to uninstall", try `uv tool uninstall klaussy-agents`, then `uv tool install mauss` (and the same for the conventions packages). With pip, it's `pip uninstall -y` and `pip install`. `pipx list --short` and `uv tool list` show which packages you have: if `mauss` is there and `klaussy-agents` isn't, you're already moved over.
 
 **The agent-first IDE that reviews its own code before you commit.**
 
