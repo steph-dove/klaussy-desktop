@@ -33,11 +33,19 @@ window.TodoPanel = window.TodoPanel || {};
       }
     });
 
+    window.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && TP.visible) {
+        event.preventDefault();
+        TP.toggle(false);
+      }
+    });
+
     TP.restore();
   };
 
   TP.toggle = function (show) {
     if (show === undefined) show = !TP.visible;
+    if (show === TP.visible) return;
     TP.visible = show;
     if (show) {
       TP.panelEl.hidden = false;
@@ -48,6 +56,7 @@ window.TodoPanel = window.TodoPanel || {};
       TP.panelEl.hidden = true;
       TP.panelEl.setAttribute('hidden', '');
       document.getElementById('btn-todo').setAttribute('aria-expanded', 'false');
+      document.getElementById('btn-todo').focus();
     }
     TP.save();
   };
@@ -77,34 +86,37 @@ window.TodoPanel = window.TodoPanel || {};
 
   TP.save = function () {
     if (window.klaus && window.klaus.session && window.klaus.session.saveUIState) {
-      window.klaus.session.saveUIState({ todos: TP.todos, nextId: TP.nextId }).catch(function (_e) {
-        // Best-effort persistence; state is still available in-memory this session.
+      window.klaus.session.saveUIState({ todos: TP.todos, nextId: TP.nextId }).catch(function (e) {
+        console.error('TodoPanel: failed to persist todos', e);
       });
     }
   };
 
   TP.restore = function () {
     if (window.klaus && window.klaus.session && window.klaus.session.getUIState) {
-      window.klaus.session.getUIState().then(function (state) {
+      return window.klaus.session.getUIState().then(function (state) {
         if (state && Array.isArray(state.todos)) {
           TP.todos = state.todos.map(function (t) { return { id: t.id, text: t.text, done: !!t.done }; });
-          TP.nextId = state.nextId || (Math.max(0, Math.max.apply(Math, TP.todos.map(function (t) { return t.id; }))) + 1);
+          TP.nextId = state.nextId || (Math.max(0, ...TP.todos.map(function (t) { return t.id; })) + 1);
         }
         TP.render();
       }).catch(function (_e) {
         TP.render();
       });
-      return;
     }
-    TP.render();
+    return Promise.resolve().then(function () { TP.render(); });
   };
 
   TP.render = function () {
+    var focused = document.activeElement;
+    var focusedOnItem = focused && TP.listEl.contains(focused);
+
     while (TP.listEl.firstChild) TP.listEl.removeChild(TP.listEl.firstChild);
 
     if (TP.todos.length === 0) {
       TP.emptyEl.hidden = false;
       TP.emptyEl.removeAttribute('hidden');
+      if (focusedOnItem) TP.inputEl.focus();
       return;
     }
 
@@ -141,6 +153,8 @@ window.TodoPanel = window.TodoPanel || {};
       li.appendChild(del);
       TP.listEl.appendChild(li);
     });
+
+    if (focusedOnItem) focused.focus();
   };
 })(window.TodoPanel);
 

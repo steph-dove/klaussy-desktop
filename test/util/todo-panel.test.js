@@ -2,18 +2,20 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 // Stub the DOM and the preload bridge so renderer/todo-panel.js can load.
-global.window = global.window || {};
+global.window = {
+  addEventListener: function () {},
+  klaus: {
+    session: {
+      saveUIState: async function () {},
+      getUIState: async function () { return null; },
+    },
+  },
+};
+
 global.document = {
   getElementById: function () { return {}; },
   createElement: function () { return {}; },
   addEventListener: function () {},
-};
-
-global.window.klaus = {
-  session: {
-    saveUIState: async function () {},
-    getUIState: async function () { return null; },
-  },
 };
 
 require('../../renderer/todo-panel');
@@ -87,6 +89,16 @@ function withTodoPanel(getUIState) {
   TodoPanel.inputEl = undefined;
   TodoPanel.emptyEl = undefined;
 
+  // Promise that resolves once restore() has finished applying saved state.
+  let restoreResolve;
+  const restoreReady = new Promise((resolve) => { restoreResolve = resolve; });
+  const realRestore = TodoPanel.restore.bind(TodoPanel);
+  TodoPanel.restore = function () {
+    const p = realRestore();
+    p.then(restoreResolve, restoreResolve);
+    return p;
+  };
+
   TodoPanel.init();
   return {
     add: function (text) { TodoPanel.inputEl.value = text; TodoPanel.add(); },
@@ -100,6 +112,7 @@ function withTodoPanel(getUIState) {
     btnExpanded: function () { return elements['btn-todo'].getAttribute('aria-expanded'); },
     inputFocused: function () { return elements['todo-input'] === TodoPanel.inputEl; },
     listChildren: function () { return elements['todo-list'].children.length; },
+    restored: function () { return restoreReady; },
     elements: elements,
   };
 }
@@ -157,7 +170,7 @@ test('todoPanel.restore: loads todos from saved UI state', async () => {
   const ctx = withTodoPanel(function () {
     return { todos: [{ id: 7, text: 'Restored', done: true }], nextId: 8 };
   });
-  await Promise.resolve();
+  await ctx.restored();
   assert.equal(ctx.getTodos().length, 1);
   assert.equal(ctx.getTodos()[0].text, 'Restored');
   assert.equal(ctx.getTodos()[0].done, true);
@@ -168,15 +181,12 @@ test('todoPanel.restore: loads todos from saved UI state', async () => {
 
 test('todoPanel.close: hides panel and resets aria-expanded', () => {
   const ctx = withTodoPanel();
-  // open
-  TodoPanel.visible = true;
-  ctx.elements['todo-panel'].hidden = false;
-  ctx.elements['btn-todo'].setAttribute('aria-expanded', 'true');
-  // close
-  TodoPanel.visible = false;
-  ctx.elements['todo-panel'].hidden = true;
-  ctx.elements['todo-panel'].setAttribute('hidden', '');
-  ctx.elements['btn-todo'].setAttribute('aria-expanded', 'false');
+  // open via toggle
+  TodoPanel.toggle(true);
+  assert.equal(ctx.panelHidden(), false);
+  assert.equal(ctx.btnExpanded(), 'true');
+  // close via toggle
+  TodoPanel.toggle(false);
   assert.equal(ctx.panelHidden(), true);
   assert.equal(ctx.btnExpanded(), 'false');
 });

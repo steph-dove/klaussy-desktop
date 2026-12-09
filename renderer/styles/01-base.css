@@ -3460,6 +3460,9 @@ body.task-branchless #ahead-behind {
 }
 
 #todo-panel[hidden] {
+  /* Override the user-agent `display: none` from the hidden attribute so the
+     width transition can animate; the panel stays visually collapsed at 0px. */
+  display: flex;
   width: 0;
   max-width: 0;
   overflow: hidden;
