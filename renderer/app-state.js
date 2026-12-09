@@ -12,4 +12,6 @@ window.AppState = {
   selectedRepoFilter: null,   // base-repo path the sidebar is filtered to (null = all)
   ciStatusMap: new Map(),    // taskId -> runs[]
   sidebarCollapsed: false,
+  todos: [],                 // { id, text, done }[]
+  nextId: 1,
 };

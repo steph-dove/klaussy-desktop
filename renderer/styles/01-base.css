@@ -3444,8 +3444,6 @@ body.task-branchless #ahead-behind {
 
 /* ---- Todo Panel ---- */
 #todo-panel {
-  position: fixed;
-  inset: 0 0 0 auto;
   width: 0;
   max-width: 0;
   overflow: hidden;
@@ -3453,15 +3451,14 @@ body.task-branchless #ahead-behind {
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  transition: width 0.2s ease, max-width 0.2s ease, visibility 0s linear 0.2s;
-  z-index: 90;
+  flex-shrink: 0;
+  transition: width 0.2s ease, max-width 0.2s ease, border 0.2s ease, visibility 0s linear 0.2s;
+  position: relative;
   visibility: hidden;
   contain: layout style paint;
 }
 
 #todo-panel[hidden] {
-  /* Override the user-agent `display: none` from the hidden attribute so the
-     width transition can animate; the panel stays visually collapsed at 0px. */
   display: flex;
   width: 0;
   max-width: 0;
@@ -3539,7 +3536,8 @@ body.task-branchless #ahead-behind {
 
 #todo-input:focus {
   border-color: var(--accent);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 #btn-add-todo {
@@ -3612,9 +3610,7 @@ body.task-branchless #ahead-behind {
   min-width: 0;
   font-size: 14px;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .todo-delete {
@@ -3676,6 +3672,6 @@ body.task-branchless #ahead-behind {
 
 /* Reflow at high zoom */
 @media (max-width: 900px) {
-  #todo-panel:not([hidden]) { max-width: 70vw !important; }
+  #todo-panel:not([hidden]) { max-width: 70vw; }
 }
 

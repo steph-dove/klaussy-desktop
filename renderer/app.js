@@ -341,6 +341,8 @@ window.App = window.App || {};
       var state = {
         diffPanelOpen: DiffPanel.isVisible(),
         selectedFile: DiffPanel.getSelectedFile(),
+        todos: AppState.todos,
+        nextId: AppState.nextId,
       };
       window.klaus.session.saveUIState(state);
     });
@@ -350,6 +352,8 @@ window.App = window.App || {};
       var state = {
         diffPanelOpen: DiffPanel.isVisible(),
         selectedFile: DiffPanel.getSelectedFile(),
+        todos: AppState.todos,
+        nextId: AppState.nextId,
       };
       window.klaus.session.saveUIState(state);
     }, 10000);

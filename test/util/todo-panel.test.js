@@ -159,6 +159,8 @@ test('todoPanel.add: ignores empty or whitespace input', () => {
 test('todoPanel: persists through saveUIState on add', async () => {
   const { add, saveCalls, saved } = withTodoPanel();
   add('Persist me');
+  // save() is async (getUIState then saveUIState); let it settle
+  await new Promise((r) => setTimeout(r, 0));
   assert.equal(saveCalls(), 1);
   assert.ok(Array.isArray(saved().todos));
   assert.equal(saved().todos.length, 1);
@@ -189,4 +191,54 @@ test('todoPanel.close: hides panel and resets aria-expanded', () => {
   TodoPanel.toggle(false);
   assert.equal(ctx.panelHidden(), true);
   assert.equal(ctx.btnExpanded(), 'false');
+});
+
+test('todoPanel.toggle: does not save (persistence happens on change)', () => {
+  const ctx = withTodoPanel();
+  TodoPanel.toggle(true);
+  // toggling alone must not trigger a save
+  assert.equal(ctx.saveCalls(), 0);
+  TodoPanel.toggle(false);
+  assert.equal(ctx.saveCalls(), 0);
+});
+
+test('todoPanel.render: shows items and empty state', async () => {
+  const ctx = withTodoPanel(function () {
+    return { todos: [{ id: 1, text: 'One', done: false }], nextId: 2 };
+  });
+  await ctx.restored();
+  // items render into the list
+  assert.equal(ctx.listChildren(), 1);
+  // empty state is hidden when items exist
+  assert.equal(ctx.elements['todo-empty'].hidden, true);
+});
+
+test('todoPanel.render: shows empty state when no items', async () => {
+  const ctx = withTodoPanel();
+  await ctx.restored();
+  assert.equal(ctx.listChildren(), 0);
+  assert.equal(ctx.elements['todo-empty'].hidden, false);
+});
+
+test('todoPanel.restore: nextId continues after restored max id', async () => {
+  const ctx = withTodoPanel(function () {
+    return { todos: [{ id: 5, text: 'Old', done: false }], nextId: 6 };
+  });
+  await ctx.restored();
+  ctx.add('New one');
+  assert.equal(ctx.getTodos()[ctx.getTodos().length - 1].id, 6);
+});
+
+test('todoPanel.restore: ignores invalid restored items', async () => {
+  const ctx = withTodoPanel(function () {
+    return { todos: [
+      { id: 1, text: 'Valid', done: false },
+      { id: 'not-a-number', text: 'Bad id', done: false },
+      { text: 'No id', done: false },
+      { id: 2, text: 123, done: false },
+    ], nextId: 3 };
+  });
+  await ctx.restored();
+  assert.equal(ctx.getTodos().length, 1);
+  assert.equal(ctx.getTodos()[0].text, 'Valid');
 });
