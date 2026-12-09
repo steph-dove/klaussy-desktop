@@ -76,6 +76,15 @@
               <path d="M4 8.5h4a2 2 0 0 0 2-2V4"></path>
             </svg>
           </button>
+          <button id="btn-todo" aria-label="Toggle todo list" title="Toggle todo list" aria-expanded="false" aria-controls="todo-panel">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="1" y="2" width="4" height="2" rx="1"></rect>
+              <rect x="1" y="6" width="4" height="2" rx="1"></rect>
+              <rect x="1" y="10" width="4" height="2" rx="1"></rect>
+              <path d="M11 6h2"></path>
+              <path d="M11 10h2"></path>
+            </svg>
+          </button>
           <button id="btn-voice" class="voice-btn" aria-pressed="false" aria-label="Voice input: click to talk" title="Click to talk">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5"></rect>
@@ -460,6 +469,19 @@
         </div>
       </div>
 
+      <!-- Todo panel -->
+      <div id="todo-panel" role="complementary" aria-label="Todo list" hidden>
+        <div id="todo-header">
+          <h3 id="todo-title">Todo</h3>
+          <button id="btn-close-todo" aria-label="Close todo panel" title="Close">&times;</button>
+        </div>
+        <div id="todo-input-row">
+          <input aria-label="New todo" type="text" id="todo-input" placeholder="Add a todo…" autocomplete="off" spellcheck="false" />
+          <button id="btn-add-todo">Add</button>
+        </div>
+        <div id="todo-empty" hidden>No items yet. Add one above.</div>
+        <ul id="todo-list" role="list"></ul>
+      </div>
       <!-- Slim reveal handle pinned to the app's right edge. Always visible so
            it's obvious the changes/plan panel can be opened; rides just right of
            #diff-panel in the flex row, so it stays at the window edge whether the
@@ -799,6 +821,7 @@
   <script src="diff-panel.js"></script>
   <script src="diff-panel-filelist.js"></script>
   <script src="diff-panel-diff.js"></script>
+  <script src="todo-panel.js"></script>
   <script src="pr-panel.js"></script>
   <script src="plan-panel.js"></script>
   <script src="dev-loop-detect.js"></script>
