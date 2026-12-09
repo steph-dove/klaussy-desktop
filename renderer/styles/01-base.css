@@ -3543,7 +3543,7 @@ body.task-branchless #ahead-behind {
   padding: 6px 14px;
   font-size: 13px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-contrast);
   border: none;
   border-radius: var(--radius-md);
   cursor: pointer;

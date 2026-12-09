@@ -32,10 +32,6 @@ window.TodoPanel = window.TodoPanel || {};
         TP.add();
       }
     });
-    // Persist on unload as a fallback.
-    TP.panelEl.addEventListener('blur', function () {
-      TP.save();
-    }, true);
 
     TP.restore();
     TP.render();
@@ -134,7 +130,7 @@ window.TodoPanel = window.TodoPanel || {};
       del.className = 'todo-delete';
       del.setAttribute('aria-label', 'Delete todo');
       del.title = 'Delete todo';
-      del.textContent = '&times;';
+      del.textContent = '×';
       del.addEventListener('click', function (event) {
         event.stopPropagation();
         TP.delete(t.id);
