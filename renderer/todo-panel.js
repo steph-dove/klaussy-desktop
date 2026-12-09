@@ -34,7 +34,6 @@ window.TodoPanel = window.TodoPanel || {};
     });
 
     TP.restore();
-    TP.render();
   };
 
   TP.toggle = function (show) {
@@ -47,6 +46,7 @@ window.TodoPanel = window.TodoPanel || {};
       TP.inputEl.focus();
     } else {
       TP.panelEl.hidden = true;
+      TP.panelEl.setAttribute('hidden', '');
       document.getElementById('btn-todo').setAttribute('aria-expanded', 'false');
     }
     TP.save();

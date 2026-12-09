@@ -3668,7 +3668,7 @@ body.task-branchless #ahead-behind {
 
 #btn-todo[aria-expanded="true"] {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-contrast);
 }
 
 /* Reflow at high zoom */

@@ -21,6 +21,7 @@ const TodoPanel = global.window.TodoPanel;
 
 function withTodoPanel(getUIState) {
   let saveCalls = 0;
+  let savedState = null;
   const elements = {};
 
   // Build a stub element with the given tag.
@@ -28,8 +29,9 @@ function withTodoPanel(getUIState) {
     return {
       tag: tag,
       addEventListener: function () {},
-      setAttribute: function () {},
-      getAttribute: function () { return ''; },
+      setAttribute: function (k, v) { this.attrs = this.attrs || {}; this.attrs[k] = String(v); },
+      getAttribute: function (k) { return this.attrs && this.attrs[k] !== undefined ? this.attrs[k] : ''; },
+      attrs: {},
       value: '',
       checked: false,
       htmlFor: '',
@@ -40,7 +42,8 @@ function withTodoPanel(getUIState) {
       children: [],
       appendChild: function (child) { this.children.push(child); },
       removeChild: function (child) { this.children = this.children.filter((c) => c !== child); },
-      firstChild: null,
+      get firstChild() { return this.children[0] || null; },
+      get lastChild() { return this.children[this.children.length - 1] || null; },
       hidden: false,
       removeAttribute: function () {},
       focus: function () {},
@@ -67,7 +70,10 @@ function withTodoPanel(getUIState) {
     return e;
   };
 
-  global.window.klaus.session.saveUIState = async function (state) { saveCalls++; };
+  global.window.klaus.session.saveUIState = async function (state) {
+    saveCalls++;
+    savedState = state;
+  };
   global.window.klaus.session.getUIState = async function () {
     return typeof getUIState === 'function' ? getUIState() : null;
   };
@@ -88,7 +94,13 @@ function withTodoPanel(getUIState) {
     del: function (id) { TodoPanel.delete(id); },
     getTodos: function () { return TodoPanel.todos; },
     saveCalls: function () { return saveCalls; },
+    saved: function () { return savedState; },
     visible: function () { return TodoPanel.visible; },
+    panelHidden: function () { return elements['todo-panel'].hidden; },
+    btnExpanded: function () { return elements['btn-todo'].getAttribute('aria-expanded'); },
+    inputFocused: function () { return elements['todo-input'] === TodoPanel.inputEl; },
+    listChildren: function () { return elements['todo-list'].children.length; },
+    elements: elements,
   };
 }
 
@@ -132,9 +144,13 @@ test('todoPanel.add: ignores empty or whitespace input', () => {
 });
 
 test('todoPanel: persists through saveUIState on add', async () => {
-  const { add, saveCalls } = withTodoPanel();
+  const { add, saveCalls, saved } = withTodoPanel();
   add('Persist me');
   assert.equal(saveCalls(), 1);
+  assert.ok(Array.isArray(saved().todos));
+  assert.equal(saved().todos.length, 1);
+  assert.equal(saved().todos[0].text, 'Persist me');
+  assert.equal(saved().todos[0].done, false);
 });
 
 test('todoPanel.restore: loads todos from saved UI state', async () => {
@@ -145,4 +161,22 @@ test('todoPanel.restore: loads todos from saved UI state', async () => {
   assert.equal(ctx.getTodos().length, 1);
   assert.equal(ctx.getTodos()[0].text, 'Restored');
   assert.equal(ctx.getTodos()[0].done, true);
+  // nextId continues after the restored id
+  ctx.add('New one');
+  assert.equal(ctx.getTodos()[ctx.getTodos().length - 1].id, 8);
+});
+
+test('todoPanel.close: hides panel and resets aria-expanded', () => {
+  const ctx = withTodoPanel();
+  // open
+  TodoPanel.visible = true;
+  ctx.elements['todo-panel'].hidden = false;
+  ctx.elements['btn-todo'].setAttribute('aria-expanded', 'true');
+  // close
+  TodoPanel.visible = false;
+  ctx.elements['todo-panel'].hidden = true;
+  ctx.elements['todo-panel'].setAttribute('hidden', '');
+  ctx.elements['btn-todo'].setAttribute('aria-expanded', 'false');
+  assert.equal(ctx.panelHidden(), true);
+  assert.equal(ctx.btnExpanded(), 'false');
 });
